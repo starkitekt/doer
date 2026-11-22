@@ -688,9 +688,10 @@ async function begin($: EngineInterface, text: string) {
   }
   await update($, run, () => entry)
   persist($, entry)
-  // A task Claude has not finished (a step running or still to do) keeps its own list across prompts.
+  // Claude's own list, finished or not, stays across prompts until Claude sends a new one: a finished list is
+  // never wiped for the opening row. Only an empty band or the mod's own row is redrawn.
   const prev = await read($, list)
-  if (!(prev?.source === 'set' && prev.items.some(i => i.status !== 'done'))) {
+  if (prev?.source !== 'set') {
     await applyList($, titleOf(text), [{ text: 'Your request is still open', status: 'active' }], 'auto')
   }
   void judge($, text).then(async tier => {
@@ -787,10 +788,13 @@ export const register: Register = (on, options) => {
       refreshGit($)
       // Whatever the turn was doing is over: a step left running (Claude did not send a last update,
       // or the app has no wrap_up) is ticked off, so the ring never spins on a finished turn.
+      // An answer that completed also closes the steps still to do (Claude rarely sends a last update);
+      // a step waiting on the person stays open, and an aborted or failed turn leaves the rest alone.
       try {
         const prev = await read($, list)
-        if (prev?.items.some(i => i.status === 'active'))
-          await applyList($, prev.title, prev.items.map(i => ({ ...i, status: i.status === 'active' ? 'done' : i.status })), 'set')
+        const closes = (s: Status) => s === 'active' || (e.reason === 'answer' && s === 'pending')
+        if (prev?.items.some(i => closes(i.status)))
+          await applyList($, prev.title, prev.items.map(i => ({ ...i, status: closes(i.status) ? 'done' : i.status })), 'set')
       } catch {
         // Bookkeeping only: the turn's end is never touched.
       }
@@ -931,8 +935,9 @@ export const register: Register = (on, options) => {
       // A job still writing the progress file keeps its row running across turns, so the bar stays until it ends.
       const job = await read($, progress)
       if (job && !job.est && job.done < job.total) return r
-      if (prev?.items.some(i => i.status === 'active'))
-        await applyList($, prev.title, prev.items.map(i => ({ ...i, status: i.status === 'active' ? 'done' : i.status })), 'set')
+      // wrap_up says the work is done: running and not-yet-started steps close; one waiting on the person stays.
+      if (prev?.items.some(i => i.status === 'active' || i.status === 'pending'))
+        await applyList($, prev.title, prev.items.map(i => ({ ...i, status: i.status === 'wait' ? 'wait' : 'done' })), 'set')
     } catch {
       // Bookkeeping only: wrap_up itself is never touched.
     }
@@ -970,7 +975,7 @@ export const register: Register = (on, options) => {
     // A task list the model has not touched since this prompt began is carried over from earlier work: say so, and
     // do not run an estimate bar on it, so it never reads as live progress.
     const runEntry = await read($, run)
-    const stale = !!runEntry && l.source === 'set' && l.at < runEntry.at
+    const stale = !!runEntry && l.source === 'set' && l.at < runEntry.at && l.items.some(i => i.status !== 'done')
     const staleMin = stale ? Math.floor(((await $.clock.now()) - l.at) / 60_000) : 0
     const staleNote = `Not updated this turn${staleMin >= 1 ? `, last change ${staleMin}m ago` : ''}`
     // Context gauge: grey, amber from 75%, red from 85% (auto-compact is near).

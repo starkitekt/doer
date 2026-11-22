@@ -687,6 +687,43 @@ test("the turn's end finishes a step left running, with or without wrap_up", asy
   expect(d.all.some(t => t.endsWith('/ 1m'))).toBe(true)
 })
 
+test('an answer that completed closes the steps still to do, and leaves a waiting step open', async ($, on) => {
+  on('turn.complete', () => ({ text: 'ok' }) as any)
+  const { set, draw } = await boot($, on)
+  await set({ title: 'T', items: [step('a', 'done'), step('b', 'active'), step('c', 'pending'), step('d', 'wait')] })
+  await $.turn.complete(END)
+  const s = states((await draw()).svgs)
+  expect(s.filter(x => x === 'Done')).toHaveLength(3)
+  expect(s).toHaveLength(4)
+})
+
+test('an aborted turn leaves steps still to do alone', async ($, on) => {
+  on('turn.complete', () => ({ text: 'ok' }) as any)
+  const { set, draw } = await boot($, on)
+  await set({ title: 'T', items: [step('a', 'active'), step('b', 'pending')] })
+  await $.turn.complete({ ...END, reason: 'aborted', isAborted: true })
+  expect(states((await draw()).svgs)).toEqual(['Done', 'Not started'])
+})
+
+test('wrap_up closes steps still to do', async ($, on) => {
+  const { set, wrap, draw } = await boot($, on)
+  await set({ title: 'T', items: [step('a', 'active'), step('b', 'pending'), step('c', 'pending')] })
+  await wrap()
+  expect(states((await draw()).svgs)).toEqual(['Done', 'Done', 'Done'])
+})
+
+test('a finished list survives the next prompt, without a stale note', async ($, on) => {
+  const w = orchestra($, on)
+  const { set, draw, clock } = await boot($, on, { seen: w.seen })
+  await set({ title: 'Old task', items: [step('a', 'done', { fix: 'f' }), step('b', 'done', { fix: 'g' })] })
+  await clock.advance(2 * MIN)
+  await $.prompt.submit({ text: 'Next thing' })
+  const d = await draw()
+  expect(d.all).toContain('Old task')
+  expect(d.all).not.toContain('Your request is still open')
+  expect(d.all.some(t => t.startsWith('Not updated this turn'))).toBe(false)
+})
+
 // ---- Orchestration: auto-drawn band, prompt log, model router --------------------------------
 
 type Orch = { store: Record<string, unknown>; seen: any[]; labels: string | 'throw' }
