@@ -656,6 +656,26 @@ test('wrap_up leaves the step running while a job is still writing the progress 
   expect(d.svgs).toContain('50% done')
 })
 
+test('background helpers drive the bar: finished against total, kept across wrap_up, gone when none run', async ($, on) => {
+  const world: World = {}
+  const { set, wrap, draw, clock } = await boot($, on, world)
+  world.agents = [agent('b1', 'one'), agent('b2', 'two', { status: 'completed' }), agent('b3', 'three'), agent('n', 'nested', { parentId: 'b1' })]
+  await set({ title: 'T', items: [step('a', 'active')] })
+  await clock.advance(5000)
+  let d = await draw()
+  expect(d.svgs).toContain('33% done')
+  await wrap()
+  d = await draw()
+  expect(states(d.svgs).filter(s => s !== 'Helper running')).toEqual(['In progress'])
+  world.agents = [agent('b1', 'one', { status: 'completed' }), agent('b2', 'two', { status: 'completed' }), agent('b3', 'three')]
+  await clock.advance(5000)
+  expect((await draw()).svgs).toContain('67% done')
+  world.agents = []
+  await clock.advance(5000)
+  // With no helper left the bar falls back to the step's own estimate, not the helper tally.
+  expect((await draw()).svgs).not.toContain('67% done')
+})
+
 // ---- Wording --------------------------------------------------------------------------------
 
 test('only a prompt that can draw the band is told what it is for, once', async ($, on) => {

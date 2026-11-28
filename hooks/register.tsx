@@ -314,6 +314,8 @@ let sessionCwd = ''
 let progSeen = ''
 let curKey = ''
 let curSince = 0
+// Background helpers seen during the current run of them: id -> finished.
+const bgSeen = new Map<string, boolean>()
 // The step being worked on: the one marked running, else, while a prompt is still running, the first not yet done
 // (Claude often leaves its list as it was while it works). None when idle or everything is done.
 const currentItem = (l: List | null, live: boolean): Item | undefined =>
@@ -340,7 +342,19 @@ async function refreshProgress($: EngineInterface) {
     // A finished job (done == total) only shows for FULL_MS, so it never sits on the next prompt's step.
     if (mine && /^\d+$/.test(a) && /^\d+$/.test(b) && total > 0 && done <= total && (done < total || age <= FULL_MS)) p = { done: Math.min(done, total), total }
   }
-  // No job file: the running step gets an estimate that eases toward 95% over its first few minutes.
+  // No job file: background helpers drive the bar. Each top-level agent seen while any is running counts toward
+  // the total; the finished ones are the done count. The tally resets once none is running, so it never lingers.
+  if (!p) {
+    const agents = (await $.agent.list().catch(() => [])).filter(a => !a.parentId)
+    const running = agents.some(a => ['pending', 'running', 'waiting'].includes(a.status))
+    if (!running) bgSeen.clear()
+    else {
+      for (const a of agents) bgSeen.set(a.id, !['pending', 'running', 'waiting'].includes(a.status))
+      const fin = [...bgSeen.values()].filter(Boolean).length
+      p = { done: fin, total: bgSeen.size }
+    }
+  }
+  // Still none: the running step gets an estimate that eases toward 95% over its first few minutes.
   if (!p) {
     const l = await read($, list)
     const now = await $.clock.now()
@@ -812,6 +826,7 @@ export const register: Register = (on, options) => {
     syncSeen = -1
     progPath = ''
     progSeen = ''
+    bgSeen.clear()
     const checkSync = () => {
       void refreshSync($).catch(() => undefined)
       void refreshProgress($).catch(() => undefined)
