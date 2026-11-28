@@ -63,6 +63,9 @@ export type Git = { label: string; tone: 'alert' | 'ok' | 'quiet'; remote?: stri
 export type Sync = { pushed: number; failed: number; lastFailed: boolean; repo?: string }
 // A long job's progress from ~/.claude/progress.count ("<done> <total>"): shown as a fill bar on the active step.
 export type Progress = { done: number; total: number; est?: boolean; since?: number }
+// A generation job in flight (image, video, 3D, or any queued run): shown as a row with its own timer.
+// ref: the id a queued job answered with, so a later result that names it can end the row.
+export type Job = { id: string; kind: string; label: string; since: number; ref?: string }
 // The model each subagent of this session runs on, by agent id, noted when it spawns.
 export type AgentModels = Record<string, string>
 
@@ -76,6 +79,7 @@ declare module 'claude-code' {
       sync: Sync | null
       progress: Progress | null
       agentModels: AgentModels
+      jobs: Job[]
       run: Entry | null
     }
   }

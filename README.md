@@ -50,6 +50,8 @@ Every row is a problem, in plain words as you would notice it, and under it a di
 
 The mod adds this to Claude's system prompt whenever it can draw the band, and tells it never to copy steps from the app's task list. An active step with no fix shows what a running subagent on its model is on, as `Agent: …`.
 
+**Generation jobs.** An image, video, 3D render or Weave run shows as a row under the list (`Image · prompt · m:ss`) while its call runs. A call that answers "queued" with a job id stays a row until a fetch or cancel result names that id with a closing word (completed, failed, cancelled), or for 30 minutes. Only named generation tools are watched (see `GEN_KIND` in `hooks/register.tsx`): hooking Bash, Agent or Monitor would stop them moving to the background. Background shell, workflow and monitor tasks cannot be seen from a mod, so they are not tracked.
+
 **Running helpers.** Every running subagent shows as a sub-row under the current step: the pixel hourglass, a striped bar that slides while it works, and `description · model · m:ss`. Up to three at once; in the terminal it is a text line.
 
 ## Model orchestration

@@ -18,6 +18,8 @@ const PLUGIN = 'live-checklist'
 const PROPS = { hasSurvey: false, isWorking: true, maxRows: 20, bodyColumns: 80, scroll: { offset: 0, bodyRows: 20 } } as any
 const GREEN = { light: '#127338', dark: '#2DB65F', mid: '#1F934A' }
 const MIN = 60_000
+const IMG = 'mcp__figma-remote__generate_image'
+const POLL = 'mcp__figma-remote__weave_get_model_run_output'
 
 type World = {
   theme?: unknown
@@ -30,6 +32,9 @@ type World = {
   sync?: { text: string; mtime: number } | null
   progress?: { text: string; mtime: number } | null
   plan?: 'ok' | 'error' | 'deny'
+  hold?: Promise<void>
+  genText?: string
+  pollText?: string
 }
 
 // The engine beneath the plugin, stubbed call by call. A stub that throws is skipped by the kit,
@@ -75,6 +80,11 @@ async function boot($: $T, on: OnT, w: World = {}) {
   // The app's own task list tools, answered as the app would.
   on('tool.call', { tool: PLAN } as any, () =>
     (w.plan === 'deny' ? { deny: 'no' } : w.plan === 'error' ? { result: 'bad', text: 'bad', isError: true } : { result: 'Plan shown.' }) as any)
+  on('tool.call', { tool: IMG } as any, async () => {
+    await w.hold
+    return { result: 'x', text: w.genText ?? 'Image ready' } as any
+  })
+  on('tool.call', { tool: POLL } as any, () => ({ result: 'x', text: w.pollText ?? '' }) as any)
   on('tool.call', { tool: WRAP } as any, () => ({ result: 'Wrapped.' }) as any)
   // What the engine draws when the plugin hands the band back.
   on('ui.render', ($, e) => {
@@ -674,6 +684,37 @@ test('background helpers drive the bar: finished against total, kept across wrap
   await clock.advance(5000)
   // With no helper left the bar falls back to the step's own estimate, not the helper tally.
   expect((await draw()).svgs).not.toContain('67% done')
+})
+
+test('generation jobs show a row while they run, queued ones until a result names them, and time out', async ($, on) => {
+  let release = () => {}
+  const world: World = { hold: new Promise<void>(r => (release = r)) }
+  const { set, draw, clock } = await boot($, on, world)
+  await set({ title: 'T', items: [step('a', 'active')] })
+  const call = $.tool.call({ tool: IMG, prompt: 'a red fox' } as any)
+  await clock.advance(5000)
+  let d = await draw()
+  expect(d.svgs).toContain('Image running')
+  expect(d.all.some(t => t.startsWith('Image · a red fox'))).toBe(true)
+  release()
+  await call
+  expect((await draw()).svgs).not.toContain('Image running')
+  // A queued answer keeps the row; a fetch result that names its id and says completed ends it.
+  world.hold = undefined
+  world.genText = 'Started. job_id: abc12345 is queued'
+  await $.tool.call({ tool: IMG, prompt: 'again' } as any)
+  expect((await draw()).svgs).toContain('Image running')
+  world.pollText = 'job abc99999 completed'
+  await $.tool.call({ tool: POLL } as any)
+  expect((await draw()).svgs).toContain('Image running')
+  world.pollText = 'job abc12345 completed'
+  await $.tool.call({ tool: POLL } as any)
+  expect((await draw()).svgs).not.toContain('Image running')
+  // One nothing ever closes goes after 30 minutes.
+  await $.tool.call({ tool: IMG, prompt: 'lost' } as any)
+  expect((await draw()).svgs).toContain('Image running')
+  await clock.advance(31 * MIN)
+  expect((await draw()).svgs).not.toContain('Image running')
 })
 
 // ---- Wording --------------------------------------------------------------------------------

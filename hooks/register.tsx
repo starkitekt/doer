@@ -5,7 +5,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { AgentModels, Entry, Git, Item, List, Meter, Progress, Spawn, Status, Sync, Tier } from '../types'
+import type { AgentModels, Entry, Git, Item, Job, List, Meter, Progress, Spawn, Status, Sync, Tier } from '../types'
 
 const list = atom({ plugin: 'live-checklist', key: 'list' } as const, null)
 const isOpen = atom({ plugin: 'live-checklist', key: 'isOpen' } as const, true)
@@ -14,6 +14,7 @@ const git = atom({ plugin: 'live-checklist', key: 'git' } as const, null as Git 
 const sync = atom({ plugin: 'live-checklist', key: 'sync' } as const, null as Sync | null)
 const progress = atom({ plugin: 'live-checklist', key: 'progress' } as const, null as Progress | null)
 const agentModels = atom({ plugin: 'live-checklist', key: 'agentModels' } as const, {} as AgentModels)
+const jobs = atom({ plugin: 'live-checklist', key: 'jobs' } as const, [] as Job[])
 const run = atom({ plugin: 'live-checklist', key: 'run' } as const, null as Entry | null)
 
 // The repo's one most urgent state, in this order: conflicts, checks failing, checks running,
@@ -314,6 +315,26 @@ let sessionCwd = ''
 let progSeen = ''
 let curKey = ''
 let curSince = 0
+// Generation tools whose calls run long: each is a row while it works. Narrow, named hooks only: a broad
+// hook on Bash or Agent would stop those from moving to the background.
+const GEN_KIND: Record<string, string> = {
+  'mcp__figma-remote__generate_image': 'Image',
+  'mcp__figma-remote__generate_vector_illustration': 'Image',
+  'mcp__figma-remote__generate_figma_design': 'Design',
+  'mcp__figma-remote__export_video': 'Video',
+  'mcp__figma-remote__weave_run_model': 'Generation',
+  'mcp__figma-remote__weave_run_tool': 'Generation',
+  'mcp__b2c18334-396a-40bd-b6f7-aab067de4b83__generate_vector_illustration': 'Image',
+  'mcp__92e9b97f-18bf-448a-a298-c62f5da1fde0__generate_ai_gateway_image': 'Image',
+  'mcp__Blender__render_viewport_to_path': '3D render',
+  'mcp__Blender__render_thumbnail_to_path': '3D render',
+}
+// Calls that fetch or stop a queued run: their result can close its row.
+const GEN_POLL = ['mcp__figma-remote__weave_get_model_run_output', 'mcp__figma-remote__weave_get_tool_run_output', 'mcp__figma-remote__weave_cancel_tool_run']
+const JOB_MAX_MS = 30 * 60_000
+const QUEUED = /\b(?:job|run|request|generation|task)[_ -]?id\b["':=\s]+([A-Za-z0-9_-]{6,})|\b(?:queued|pending|processing|in progress)\b/i
+const ENDED = /\b(?:completed|succeeded|finished|failed|error|cancel+ed|done)\b|status["':=\s]+(?:ok|success)/i
+let jobSeq = 0
 // Background helpers seen during the current run of them: id -> finished.
 const bgSeen = new Map<string, boolean>()
 // The step being worked on: the one marked running, else, while a prompt is still running, the first not yet done
@@ -329,6 +350,8 @@ async function refreshProgress($: EngineInterface) {
     if (home) progPath = `${home}/.claude/progress.count`
   }
   const st = progPath ? await $.fs.stat(progPath).catch(() => undefined) : undefined
+  const nowMs = await $.clock.now()
+  if ((await read($, jobs))?.some(j => nowMs - j.since > JOB_MAX_MS)) await update($, jobs, js => (js ?? []).filter(j => nowMs - j.since <= JOB_MAX_MS))
   let p: Progress | null = null
   const age = st ? (await $.clock.now()) - st.mtimeMs : Infinity
   if (st && age <= 15 * 60_000) {
@@ -931,6 +954,45 @@ export const register: Register = (on, options) => {
     return r
   })
 
+  // A generation call is a row for as long as it runs. A call that answers "queued" with an id stays a row, and
+  // ends when a later fetch or cancel result names that id with a closing word, or after JOB_MAX_MS.
+  for (const [tool, kind] of Object.entries(GEN_KIND)) {
+    on('tool.call', { tool } as any, async ($, e, next) => {
+      const id = `j${++jobSeq}`
+      const inp = e as unknown as Record<string, unknown>
+      const label = oneLine(inp.prompt ?? inp.description ?? inp.name ?? inp.model ?? inp.model_id ?? inp.output_path ?? inp.path ?? '', 60)
+      const since = await $.clock.now()
+      await update($, jobs, js => [...(js ?? []), { id, kind, label, since }]).catch(() => undefined)
+      let r: any
+      let ref: string | undefined
+      let keep = false
+      try {
+        r = await next(e as any)
+        const text = String(r?.text ?? '')
+        const q = r && !r.isError && !r.deny ? QUEUED.exec(text) : null
+        if (q && !ENDED.test(text)) {
+          keep = true
+          ref = q[1]
+        }
+      } finally {
+        await update($, jobs, js => (keep ? (js ?? []).map(j => (j.id === id ? { ...j, ...(ref ? { ref } : {}) } : j)) : (js ?? []).filter(j => j.id !== id))).catch(() => undefined)
+      }
+      return r
+    })
+  }
+  for (const tool of GEN_POLL) {
+    on('tool.call', { tool } as any, async ($, e, next) => {
+      const r: any = await next(e as any)
+      try {
+        const text = String(r?.text ?? '')
+        if (text && ENDED.test(text)) await update($, jobs, js => (js ?? []).filter(j => !j.ref || !text.includes(j.ref)))
+      } catch {
+        // Bookkeeping only.
+      }
+      return r
+    })
+  }
+
   on('tool.call', { tool: SET_TOOL }, async ($, e) => {
     try {
       const input = e as unknown as { title?: unknown; items?: unknown }
@@ -1071,6 +1133,18 @@ export const register: Register = (on, options) => {
         </Box>
       )
     }
+    const jobList = (await read($, jobs)) ?? []
+    const jobRow = (j: Job, k: string) => {
+      const info = [j.kind, oneLine(j.label, 50), mmss(Math.max(0, now0 - j.since))].filter(Boolean).join(' · ')
+      return (
+        <Box key={k} flexDirection="row" alignItems="center" gap="sm">
+          {graphic ? <Svg key="b" source={agentBar(P)} alt={`${j.kind} running`} width={AGENT_BAR_W} height={LINE} isInteractive /> : null}
+          <Text key="i" size="footnote" color={P.grey} wrap="truncate-end">
+            {graphic ? info : `… ${info}`}
+          </Text>
+        </Box>
+      )
+    }
     const row = (i: Item, k: string) => {
       const isDone = i.status === 'done'
       const isNow = i.status === 'active' || isCur(i)
@@ -1173,6 +1247,8 @@ export const register: Register = (on, options) => {
           {shownDone.map((i, n) => row(i, 'd' + n))}
           {shownRest.map((i, n) => row(i, 'r' + n))}
           {hidden > 0 ? note('more', `+${hidden} more`) : null}
+          {jobList.slice(0, 4).map((j, n) => jobRow(j, 'j' + n))}
+          {jobList.length > 4 ? note('morejobs', `+${jobList.length - 4} more running`) : null}
           {stale ? note('stale', staleNote) : null}
         </Box>
       </Box>
