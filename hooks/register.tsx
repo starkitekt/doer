@@ -1228,7 +1228,7 @@ export const register: Register = (on, options) => {
     // No card or border of its own: the app's grey tray around the band is the frame.
     const own = (
       <Box key="doer" flexDirection="column" paddingX="md" paddingTop={0} paddingBottom={0}>
-        <Box key="head" flexDirection="row" alignItems="center" gap="sm">
+        <Box key="head" flexDirection="row" alignItems="center" gap="sm" marginBottom="sm">
           <Box key="tb" flexGrow={1} flexShrink={1}>
             <Text key="title" weight="bold" color="text" wrap="truncate-end">
               {l.title}
@@ -1260,7 +1260,7 @@ export const register: Register = (on, options) => {
             </Text>
           ) : null}
         </Box>
-        <Box key="rows" flexDirection="column" gap="xs">
+        <Box key="rows" flexDirection="column" gap="sm">
           {shown.map((i, n) => row(i, 'r' + n))}
           {l.items.length > 0
             ? note('more', [`${done.length} of ${l.items.length} done`, hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))
