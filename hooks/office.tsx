@@ -1029,13 +1029,13 @@ export async function officeAbove($: any, e: any, next: any) {
   const Svg = 'Svg' in ui ? ui.Svg : undefined
   const { Box, Text } = ui
   const now = Date.now()
-  // Office sits lower: a positive top margin pushes it down, the matching negative bottom margin keeps Doer where it was.
+  // Tasks first, office below with a line of space between.
   const office = !Svg ? (
     <Text key="office">
       Office: {ordered().map(a => `${a.name} ${EMOJI[mood(a, now)]}`).join('  ')}
     </Text>
   ) : (
-    <Box key="office" marginTop={0} marginBottom={-1}>
+    <Box key="office" marginTop={1}>
       <Svg key="svg" source={strip(now).svg} alt={alt(now)} width={SW} height={SH} isInteractive />
     </Box>
   )
@@ -1044,8 +1044,8 @@ export async function officeAbove($: any, e: any, next: any) {
   if (others == null) return office
   return (
     <Box flexDirection="column">
-      {office}
       <Box key="others">{others}</Box>
+      {office}
     </Box>
   )
 }
