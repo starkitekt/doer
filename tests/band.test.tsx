@@ -174,7 +174,7 @@ test('a thousand steps: the next 2 show, and one note counts the rest', async ($
   const items = [...Array.from({ length: 500 }, (_, n) => step(`done ${n}`, 'done')), ...Array.from({ length: 500 }, (_, n) => step(`todo ${n}`, 'pending'))]
   expect(await set({ title: 'Big', items })).toBe('Checklist shown: 500/1000 done.')
   const { all } = await draw()
-  expect(all).toContain('500 done · +498 more')
+  expect(all).toContain('500 of 1000 done · +498 more')
   expect(all.filter(t => /^(done|todo) \d+$/.test(t))).toEqual(['todo 0', 'todo 1'])
 })
 
@@ -770,7 +770,7 @@ test('an answer that completed closes the steps still to do, and leaves a waitin
   const s = states((await draw()).svgs)
   expect(s).toHaveLength(1)
   expect(s).not.toContain('Done')
-  expect((await draw()).all).toContain('3 done')
+  expect((await draw()).all).toContain('3 of 4 done')
 })
 
 test('an aborted turn leaves steps still to do alone', async ($, on) => {
@@ -780,7 +780,7 @@ test('an aborted turn leaves steps still to do alone', async ($, on) => {
   await $.turn.complete({ ...END, reason: 'aborted', isAborted: true })
   const d = await draw()
   expect(states(d.svgs)).toEqual(['Not started'])
-  expect(d.all).toContain('1 done')
+  expect(d.all).toContain('1 of 2 done')
 })
 
 test('wrap_up closes steps still to do', async ($, on) => {
@@ -789,7 +789,7 @@ test('wrap_up closes steps still to do', async ($, on) => {
   await wrap()
   const d = await draw()
   expect(states(d.svgs)).toEqual(['Done', 'Done'])
-  expect(d.all).toContain('1 done')
+  expect(d.all).toContain('3 of 3 done')
 })
 
 test('a finished list survives the next prompt, without a stale note', async ($, on) => {

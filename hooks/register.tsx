@@ -1262,8 +1262,8 @@ export const register: Register = (on, options) => {
         </Box>
         <Box key="rows" flexDirection="column" gap="xs">
           {shown.map((i, n) => row(i, 'r' + n))}
-          {doneBefore > 0 || hidden > 0
-            ? note('more', [doneBefore > 0 ? `${doneBefore} done` : '', hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))
+          {l.items.length > 0
+            ? note('more', [`${done.length} of ${l.items.length} done`, hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))
             : null}
           {jobList.slice(0, 1).map((j, n) => jobRow(j, 'j' + n))}
           {jobList.length > 1 ? note('morejobs', `+${jobList.length - 1} more running`) : null}
