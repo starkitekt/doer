@@ -1275,7 +1275,7 @@ export const register: Register = (on, options) => {
     const others = await next(e)
     if (others == null) return own
     return (
-      <Box flexDirection="column" rowGap={1}>
+      <Box flexDirection="column">
         <Box key="others">{others}</Box>
         {own}
       </Box>
