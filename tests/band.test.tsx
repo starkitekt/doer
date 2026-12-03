@@ -178,20 +178,20 @@ test('a thousand steps: the next 2 show, and one note counts the rest', async ($
   expect(all.filter(t => /^(done|todo) \d+$/.test(t))).toEqual(['todo 0', 'todo 1'])
 })
 
-test('next and prev page the two-row window; now returns to the live window', async ($, on) => {
+test('the wheel scrolls the two-row window through every task', async ($, on) => {
   const { set } = await boot($, on)
   const items = Array.from({ length: 6 }, (_, n) => step(`t${n}`, n < 2 ? 'done' : 'pending'))
   await set({ title: 'P', items })
   const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...PROPS } })
   const rows = async () => (await ui.findAll({ type: 'Text' } as any)).map(t => t.text).filter(t => /^t\d$/.test(t))
+  const wheel = (by: number) => $.ui.scroll({ component: 'AbovePrompt', requestId: PROPS.requestId, by } as any)
   expect(await rows()).toEqual(['t2', 't3'])
-  await ui.press({ key: 'next' })
+  await wheel(1)
+  expect(await rows()).toEqual(['t3', 't4'])
+  await wheel(1); await wheel(1); await wheel(1)
   expect(await rows()).toEqual(['t4', 't5'])
-  await ui.press({ key: 'prev' })
-  await ui.press({ key: 'prev' })
+  await wheel(-1); await wheel(-1); await wheel(-1); await wheel(-1); await wheel(-1)
   expect(await rows()).toEqual(['t0', 't1'])
-  await ui.press({ key: 'now' })
-  expect(await rows()).toEqual(['t2', 't3'])
   await ui.unmount()
 })
 

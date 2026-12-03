@@ -1022,6 +1022,18 @@ export const register: Register = (on, options) => {
     return r
   })
 
+  // The mouse wheel over the band moves the Doer's two-row window through every task, in the same space.
+  on('ui.scroll', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const l = await read($, list)
+    const n = l.items.length
+    if (n <= 2 || !e.by) return next(e)
+    const pg = await read($, page)
+    const first = l.items.findIndex(i => i.status !== 'done')
+    const cur = pg && pg.at === l.at ? pg.start : first < 0 ? Math.max(0, n - 2) : first
+    const start = Math.max(0, Math.min(n - 2, cur + (e.by > 0 ? 1 : -1)))
+    await update($, page, () => ({ at: l.at, start }))
+    return {}
+  })
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const l = await read($, list)
     if (e.props.hasSurvey || l === null) {
@@ -1030,7 +1042,7 @@ export const register: Register = (on, options) => {
     // isOpen is kept in state for later use; the band always shows the list.
     await read($, isOpen)
     const ui = $.ui.resolve(e) as unknown as Record<string, any>
-    const { Box, Text, Button } = ui
+    const { Box, Text } = ui
     const Svg = ui.Svg
     const graphic = e.surface !== 'terminal' && Svg !== undefined
 
@@ -1101,7 +1113,6 @@ export const register: Register = (on, options) => {
     const manual = pg && pg.at === l.at ? Math.max(0, Math.min(pg.start, l.items.length - 2)) : null
     const shown = manual !== null ? l.items.slice(manual, manual + 2) : rest.length ? rest.slice(0, 2) : done.slice(-2)
     const curStart = Math.max(0, l.items.indexOf(shown[0]!))
-    const goto = (start: number) => update($, page, () => ({ at: l.at, start }))
     const doneBefore = done.length - shown.filter(i => i.status === 'done').length
     const hidden = rest.length - shown.filter(i => i.status !== 'done').length
 
@@ -1252,16 +1263,7 @@ export const register: Register = (on, options) => {
         <Box key="rows" flexDirection="column" gap="xs">
           {shown.map((i, n) => row(i, 'r' + n))}
           {doneBefore > 0 || hidden > 0
-            ? l.items.length > 2 && Button ? (
-                <Box key="pager" flexDirection="row" gap="sm">
-                  {note('more', [doneBefore > 0 ? `${doneBefore} done` : '', hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))}
-                  <Button key="prev" label="‹ prev" onPress={() => goto(Math.max(0, curStart - 2))} />
-                  <Button key="next" label="next ›" onPress={() => goto(Math.min(l.items.length - 2, curStart + 2))} />
-                  {manual !== null ? <Button key="now" label="now" onPress={() => update($, page, () => null)} /> : null}
-                </Box>
-              ) : (
-                note('more', [doneBefore > 0 ? `${doneBefore} done` : '', hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))
-              )
+            ? note('more', [doneBefore > 0 ? `${doneBefore} done` : '', hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))
             : null}
           {jobList.slice(0, 1).map((j, n) => jobRow(j, 'j' + n))}
           {jobList.length > 1 ? note('morejobs', `+${jobList.length - 1} more running`) : null}
