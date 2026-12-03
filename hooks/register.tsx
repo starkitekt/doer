@@ -1208,8 +1208,8 @@ export const register: Register = (on, options) => {
     }
 
     // No card or border of its own: the app's grey tray around the band is the frame.
-    return (
-      <Box flexDirection="column" rowGap={1} paddingX="md" paddingY="sm">
+    const own = (
+      <Box key="doer" flexDirection="column" rowGap={1} paddingX="md" paddingY="sm">
         <Box key="head" flexDirection="row" alignItems="center" gap="sm">
           <Box key="tb" flexGrow={1} flexShrink={1}>
             <Text key="title" weight="bold" color="text" wrap="truncate-end">
@@ -1251,6 +1251,15 @@ export const register: Register = (on, options) => {
           {jobList.length > 4 ? note('morejobs', `+${jobList.length - 4} more running`) : null}
           {stale ? note('stale', staleNote) : null}
         </Box>
+      </Box>
+    )
+    // The band holds one tree on this engine: let the mods beneath draw too, above the list.
+    const others = await next(e)
+    if (others == null) return own
+    return (
+      <Box flexDirection="column" rowGap={1}>
+        <Box key="others">{others}</Box>
+        {own}
       </Box>
     )
   })
