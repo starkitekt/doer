@@ -169,30 +169,22 @@ test('an unknown status counts as not started', async ($, on) => {
   expect(r).toBe('Checklist shown: 1/4 done.')
 })
 
-test('a thousand steps: last 3 done, next 7, and notes count the rest', async ($, on) => {
+test('a thousand steps: the next 2 show, and one note counts the rest', async ($, on) => {
   const { set, draw } = await boot($, on)
   const items = [...Array.from({ length: 500 }, (_, n) => step(`done ${n}`, 'done')), ...Array.from({ length: 500 }, (_, n) => step(`todo ${n}`, 'pending'))]
   expect(await set({ title: 'Big', items })).toBe('Checklist shown: 500/1000 done.')
   const { all } = await draw()
-  expect(all).toContain('497 earlier done')
-  expect(all).toContain('+493 more')
-  expect(all.filter(t => /^(done|todo) \d+$/.test(t))).toEqual(['done 497', 'done 498', 'done 499', ...Array.from({ length: 7 }, (_, n) => `todo ${n}`)])
+  expect(all).toContain('500 done · +498 more')
+  expect(all.filter(t => /^(done|todo) \d+$/.test(t))).toEqual(['todo 0', 'todo 1'])
 })
 
 test('model names shorten, and a blank one falls back', async ($, on) => {
   const { set, draw } = await boot($, on)
-  await set({
-    title: 'T',
-    items: [
-      step('a', 'pending', { model: 'claude-sonnet-5-5' }),
-      step('b', 'pending', { model: 'HAIKU' }),
-      step('c', 'pending', { model: '  some-very-long-model  ' }),
-      step('d', 'pending', { model: '   ' }),
-      step('e', 'pending', { model: 12 }),
-    ],
-  })
-  const { all } = await draw()
-  for (const m of ['Sonnet', 'Haiku', 'some-ver']) expect(all).toContain(m)
+  await set({ title: 'T', items: [step('a', 'pending', { model: 'claude-sonnet-5-5' }), step('b', 'pending', { model: 'HAIKU' })] })
+  const one = (await draw()).all
+  for (const m of ['Sonnet', 'Haiku']) expect(one).toContain(m)
+  await set({ title: 'T2', items: [step('c', 'pending', { model: '  some-very-long-model  ' }), step('d', 'pending', { model: '   ' }), step('e', 'pending', { model: 12 })] })
+  expect((await draw()).all).toContain('some-ver')
 })
 
 test('a fix is trimmed, capped, single-line, and ignored when not a string', async ($, on) => {
@@ -208,16 +200,19 @@ test('a fix is trimmed, capped, single-line, and ignored when not a string', asy
 test('every step shows its fix, and a done one reads Fixed', async ($, on) => {
   const { set, draw } = await boot($, on)
   await set({ title: 'T', items: [step('a', 'done', { fix: 'f1' }), step('b', 'active', { fix: 'f2' }), step('c', 'pending', { fix: 'f3' }), step('d', 'wait')] })
-  expect((await draw()).all.filter(t => /^Fix(ed)?: /.test(t))).toEqual(['Fixed: f1', 'Fix: f2', 'Fix: f3'])
+  expect((await draw()).all.filter(t => /^Fix(ed)?: /.test(t))).toEqual(['Fix: f2', 'Fix: f3'])
+  await set({ title: 'T2', items: [step('a', 'done', { fix: 'f1' }), step('b', 'done', { fix: 'f2' })] })
+  expect((await draw()).all.filter(t => /^Fix(ed)?: /.test(t))).toEqual(['Fixed: f1', 'Fixed: f2'])
 })
 
 test('a fix stays with its step when a later update leaves it out, but not with a renamed one', async ($, on) => {
   const { set, draw } = await boot($, on)
   await set({ title: 'T', items: [step('a', 'active', { fix: 'keep me' }), step('b', 'pending', { fix: 'old b' })] })
-  await set({ title: 'T', items: [step('a', 'done'), step('b2', 'active')] })
+  await set({ title: 'T', items: [step('a', 'done'), step('b2', 'done')] })
   const { all } = await draw()
   expect(all).toContain('Fixed: keep me')
   expect(all).not.toContain('Fix: old b')
+  expect(all).not.toContain('Fixed: old b')
 })
 
 // ---- Step identity and timing ---------------------------------------------------------------
@@ -608,11 +603,13 @@ test('every surface draws the band; the terminal uses text marks', async ($, on)
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const d = await draw(surface)
     expect(d.all[0]).toBe('T')
-    for (const t of ['a', 'b', 'c', 'd']) expect(d.all).toContain(t)
+    for (const t of ['b', 'c']) expect(d.all).toContain(t)
     if (surface === 'terminal') {
-      for (const mark of ['✓', '◌', '○', 'in progress']) expect(d.all).toContain(mark)
+      for (const mark of ['◌', '○', 'in progress']) expect(d.all).toContain(mark)
     }
   }
+  await set({ title: 'T', items: [step('a', 'done'), step('b', 'done')] })
+  expect((await draw('terminal')).all).toContain('✓')
 })
 
 test('a survey or an empty list hands the band back to the engine', async ($, on) => {
@@ -754,8 +751,9 @@ test('an answer that completed closes the steps still to do, and leaves a waitin
   await set({ title: 'T', items: [step('a', 'done'), step('b', 'active'), step('c', 'pending'), step('d', 'wait')] })
   await $.turn.complete(END)
   const s = states((await draw()).svgs)
-  expect(s.filter(x => x === 'Done')).toHaveLength(3)
-  expect(s).toHaveLength(4)
+  expect(s).toHaveLength(1)
+  expect(s).not.toContain('Done')
+  expect((await draw()).all).toContain('3 done')
 })
 
 test('an aborted turn leaves steps still to do alone', async ($, on) => {
@@ -763,14 +761,18 @@ test('an aborted turn leaves steps still to do alone', async ($, on) => {
   const { set, draw } = await boot($, on)
   await set({ title: 'T', items: [step('a', 'active'), step('b', 'pending')] })
   await $.turn.complete({ ...END, reason: 'aborted', isAborted: true })
-  expect(states((await draw()).svgs)).toEqual(['Done', 'Not started'])
+  const d = await draw()
+  expect(states(d.svgs)).toEqual(['Not started'])
+  expect(d.all).toContain('1 done')
 })
 
 test('wrap_up closes steps still to do', async ($, on) => {
   const { set, wrap, draw } = await boot($, on)
   await set({ title: 'T', items: [step('a', 'active'), step('b', 'pending'), step('c', 'pending')] })
   await wrap()
-  expect(states((await draw()).svgs)).toEqual(['Done', 'Done', 'Done'])
+  const d = await draw()
+  expect(states(d.svgs)).toEqual(['Done', 'Done'])
+  expect(d.all).toContain('1 done')
 })
 
 test('a finished list survives the next prompt, without a stale note', async ($, on) => {

@@ -1094,9 +1094,11 @@ export const register: Register = (on, options) => {
     // A step running on an estimate for 3+ minutes with no update: say so, so a slow or stuck tool call is not mistaken for progress.
     const mins = prog?.est && prog.since !== undefined ? Math.floor(((await $.clock.now()) - prog.since) / 60_000) : 0
     const slow = !stale && mins >= 3 ? `Running ${mins}m. If nothing changes, a tool may be slow or stuck.` : ''
-    const shownDone = done.slice(-3)
-    const shownRest = rest.slice(0, 7)
-    const hidden = rest.length - shownRest.length
+    // A fixed window of two steps keeps the band's height steady: the first two still open, or the last
+    // two when all are done. Everything else is counted in one footnote; the full list lives in the tasks list.
+    const shown = rest.length ? rest.slice(0, 2) : done.slice(-2)
+    const doneBefore = done.length - shown.filter(i => i.status === 'done').length
+    const hidden = rest.length - shown.filter(i => i.status !== 'done').length
 
     const glyph = (s: Status, k: string) =>
       graphic ? (
@@ -1201,7 +1203,7 @@ export const register: Register = (on, options) => {
         <Box key={k + 'w'} flexDirection="column" gap="xs">
           {main}
           <Box key={k + 'a'} flexDirection="column" gap="xs" paddingLeft="lg">
-            {live.slice(0, 3).map((a, n) => agentRow(a, k + 'a' + n))}
+            {live.slice(0, 1).map((a, n) => agentRow(a, k + 'a' + n))}
           </Box>
         </Box>
       )
@@ -1243,12 +1245,12 @@ export const register: Register = (on, options) => {
           ) : null}
         </Box>
         <Box key="rows" flexDirection="column" gap="xs">
-          {done.length > shownDone.length ? note('earlier', `${done.length - shownDone.length} earlier done`) : null}
-          {shownDone.map((i, n) => row(i, 'd' + n))}
-          {shownRest.map((i, n) => row(i, 'r' + n))}
-          {hidden > 0 ? note('more', `+${hidden} more`) : null}
-          {jobList.slice(0, 4).map((j, n) => jobRow(j, 'j' + n))}
-          {jobList.length > 4 ? note('morejobs', `+${jobList.length - 4} more running`) : null}
+          {shown.map((i, n) => row(i, 'r' + n))}
+          {doneBefore > 0 || hidden > 0
+            ? note('more', [doneBefore > 0 ? `${doneBefore} done` : '', hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))
+            : null}
+          {jobList.slice(0, 1).map((j, n) => jobRow(j, 'j' + n))}
+          {jobList.length > 1 ? note('morejobs', `+${jobList.length - 1} more running`) : null}
           {stale ? note('stale', staleNote) : null}
         </Box>
       </Box>
