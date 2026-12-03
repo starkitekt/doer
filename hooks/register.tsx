@@ -4,11 +4,14 @@
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
+import { officeSessionStart, officeCommand, officePrompt, officeToolCall, officeTurn, officeAbove, officePane } from './office'
 
 import type { AgentModels, Entry, Git, Item, Job, List, Meter, Progress, Spawn, Status, Sync, Tier } from '../types'
 
 const list = atom({ plugin: 'live-checklist', key: 'list' } as const, null)
-const page = atom({ plugin: 'live-checklist', key: 'page' } as const, null as { at: number; start: number } | null)
+// A pager position survives list rebuilds (every progress write makes a new `at`); it resets only when the list is a different one.
+const pageKey = (l: { title: string; items: { text: string }[] }) => `${l.title}|${l.items.length}|${l.items[0]?.text ?? ''}`
+const page = atom({ plugin: 'live-checklist', key: 'page' } as const, null as { key: string; start: number } | null)
 const isOpen = atom({ plugin: 'live-checklist', key: 'isOpen' } as const, true)
 const meter = atom({ plugin: 'live-checklist', key: 'meter' } as const, { tokens: 0, model: '' } as Meter)
 const git = atom({ plugin: 'live-checklist', key: 'git' } as const, null as Git | null)
@@ -785,9 +788,18 @@ function report(log: Entry[]): string {
 }
 
 export const register: Register = (on, options) => {
+  registerDoer(on, options)
+  // The office (pixel strip of agents above the checklist) lives in office.tsx; its hooks are spelled out here.
+  on('tool.call', async ($, e, next) => officeToolCall($, e, next))
+  on('command.run', { command: 'office' }, async $ => officeCommand($))
+  on('ui.render', { component: 'Pane', requestId: 'agent-office' }, async ($, e) => officePane($, e))
+}
+
+const registerDoer: Register = (on, options) => {
   cfg = readConfig(options)
   // Every prompt: logged, and the band drawn from it, so the band never waits on Claude calling set.
-  on('prompt.submit', async ($, e, next) => {
+  on('prompt.submit', async ($, e, next0) => {
+    const next = (e2: any) => officePrompt($, e2, next0)
     const r = await next(e)
     try {
       refreshGit($)
@@ -798,7 +810,8 @@ export const register: Register = (on, options) => {
     return r
   })
 
-  on('turn.complete', async ($, e, next) => {
+  on('turn.complete', async ($, e, next0) => {
+    const next = (e2: any) => officeTurn($, e2, next0)
     const r = await next(e)
     if (e.agentId !== undefined) {
       const id = e.agentId
@@ -840,7 +853,8 @@ export const register: Register = (on, options) => {
     return r
   })
 
-  on('session.start', async ($, e, next) => {
+  on('session.start', async ($, e, next0) => {
+    const next = (e2: any) => officeSessionStart($, e2, next0)
     sessionCwd = String((e as { cwd?: unknown }).cwd ?? '')
     refreshGit($)
     // After the first screen is up, never in the way of it; every failure is swallowed.
@@ -1029,12 +1043,13 @@ export const register: Register = (on, options) => {
     if (n <= 2 || !e.by) return next(e)
     const pg = await read($, page)
     const first = l.items.findIndex(i => i.status !== 'done')
-    const cur = pg && pg.at === l.at ? pg.start : first < 0 ? Math.max(0, n - 2) : first
+    const cur = pg && pg.key === pageKey(l) ? pg.start : first < 0 ? Math.max(0, n - 2) : first
     const start = Math.max(0, Math.min(n - 2, cur + (e.by > 0 ? 1 : -1)))
-    await update($, page, () => ({ at: l.at, start }))
+    await update($, page, () => ({ key: pageKey(l), start }))
     return {}
   })
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next0) => {
+    const next = (e2: any) => officeAbove($, e2, next0)
     const l = await read($, list)
     if (e.props.hasSurvey || l === null) {
       return next(e)
@@ -1043,6 +1058,7 @@ export const register: Register = (on, options) => {
     await read($, isOpen)
     const ui = $.ui.resolve(e) as unknown as Record<string, any>
     const { Box, Text } = ui
+    const Button = ui.Button
     const Svg = ui.Svg
     const graphic = e.surface !== 'terminal' && Svg !== undefined
 
@@ -1110,12 +1126,13 @@ export const register: Register = (on, options) => {
     // A fixed window of two steps keeps the band's height steady: the first two still open, or the last
     // two when all are done. Everything else is counted in one footnote; the full list lives in the tasks list.
     const pg = await read($, page)
-    const manual = pg && pg.at === l.at ? Math.max(0, Math.min(pg.start, l.items.length - 2)) : null
+    const manual = pg && pg.key === pageKey(l) ? Math.max(0, Math.min(pg.start, l.items.length - 2)) : null
     const shown = manual !== null ? l.items.slice(manual, manual + 2) : rest.length ? rest.slice(0, 2) : done.slice(-2)
     const curStart = Math.max(0, l.items.indexOf(shown[0]!))
     const doneBefore = done.length - shown.filter(i => i.status === 'done').length
     const hidden = rest.length - shown.filter(i => i.status !== 'done').length
 
+    const goto = (start: number) => update($, page, () => ({ key: pageKey(l), start }))
     const glyph = (s: Status, k: string) =>
       graphic ? (
         s === 'active' ? (
@@ -1262,9 +1279,17 @@ export const register: Register = (on, options) => {
         </Box>
         <Box key="rows" flexDirection="column" gap="sm">
           {shown.map((i, n) => row(i, 'r' + n))}
-          {l.items.length > 0
-            ? note('more', [`${done.length} of ${l.items.length} done`, hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))
-            : null}
+          {l.items.length > 0 ? (
+            l.items.length > 2 && Button ? (
+              <Box key="pager" flexDirection="row" alignItems="center" gap="sm">
+                {note('more', [`${done.length} of ${l.items.length} done`, hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))}
+                <Button key="up" label="▲" onPress={() => goto(Math.max(0, curStart - 1))} />
+                <Button key="down" label="▼" onPress={() => goto(Math.min(l.items.length - 2, curStart + 1))} />
+              </Box>
+            ) : (
+              note('more', [`${done.length} of ${l.items.length} done`, hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))
+            )
+          ) : null}
           {jobList.slice(0, 1).map((j, n) => jobRow(j, 'j' + n))}
           {jobList.length > 1 ? note('morejobs', `+${jobList.length - 1} more running`) : null}
           {stale ? note('stale', staleNote) : null}

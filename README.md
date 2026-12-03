@@ -116,3 +116,7 @@ The band does not wait for `set`: every prompt draws it at once (a title from th
 ## License
 
 MIT © 2026 [starkitekt](https://github.com/starkitekt). You are free to use, change and share it. Keep the copyright notice in `LICENSE` and in the source headers.
+
+## Agent office
+
+A pixel office of agents sits above the checklist: the lead is the design manager, helpers show simplified design work (analysing pages, finding patterns, design research). `/office` opens the full pane. It replaces the standalone agent-office mod.

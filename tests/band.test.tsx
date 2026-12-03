@@ -99,9 +99,9 @@ async function boot($: $T, on: OnT, w: World = {}) {
   const draw = async (surface: Surface = 'desktop', props: object = {}) => {
     const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'AbovePrompt', props: { ...PROPS, ...props } })
     const texts = (await ui.findAll({ type: 'Text' } as any)).map(t => ({ text: t.text, color: t.props.color }))
-    const svgs = surface === 'terminal' ? [] : (await ui.findAll({ type: 'Svg' } as any)).map(s => String(s.props.alt))
+    const svgs = surface === 'terminal' ? [] : (await ui.findAll({ type: 'Svg' } as any)).map(s => String(s.props.alt)).filter(a => !a.startsWith('Office with'))
     await ui.unmount()
-    const all = texts.map(t => t.text)
+    const all = texts.map(t => t.text).filter(t => !t.startsWith('Office'))
     return { texts, svgs, all, color: (text: string) => texts.find(t => t.text === text)?.color }
   }
   return { clock, set, plan, wrap, draw }
