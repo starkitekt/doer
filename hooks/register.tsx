@@ -1227,7 +1227,7 @@ export const register: Register = (on, options) => {
 
     // No card or border of its own: the app's grey tray around the band is the frame.
     const own = (
-      <Box key="doer" flexDirection="column" paddingX="md" paddingY="sm">
+      <Box key="doer" flexDirection="column" paddingX="md" paddingTop={0} paddingBottom={0}>
         <Box key="head" flexDirection="row" alignItems="center" gap="sm">
           <Box key="tb" flexGrow={1} flexShrink={1}>
             <Text key="title" weight="bold" color="text" wrap="truncate-end">
