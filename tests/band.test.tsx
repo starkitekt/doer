@@ -178,6 +178,23 @@ test('a thousand steps: the next 2 show, and one note counts the rest', async ($
   expect(all.filter(t => /^(done|todo) \d+$/.test(t))).toEqual(['todo 0', 'todo 1'])
 })
 
+test('next and prev page the two-row window; now returns to the live window', async ($, on) => {
+  const { set } = await boot($, on)
+  const items = Array.from({ length: 6 }, (_, n) => step(`t${n}`, n < 2 ? 'done' : 'pending'))
+  await set({ title: 'P', items })
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...PROPS } })
+  const rows = async () => (await ui.findAll({ type: 'Text' } as any)).map(t => t.text).filter(t => /^t\d$/.test(t))
+  expect(await rows()).toEqual(['t2', 't3'])
+  await ui.press({ key: 'next' })
+  expect(await rows()).toEqual(['t4', 't5'])
+  await ui.press({ key: 'prev' })
+  await ui.press({ key: 'prev' })
+  expect(await rows()).toEqual(['t0', 't1'])
+  await ui.press({ key: 'now' })
+  expect(await rows()).toEqual(['t2', 't3'])
+  await ui.unmount()
+})
+
 test('model names shorten, and a blank one falls back', async ($, on) => {
   const { set, draw } = await boot($, on)
   await set({ title: 'T', items: [step('a', 'pending', { model: 'claude-sonnet-5-5' }), step('b', 'pending', { model: 'HAIKU' })] })
