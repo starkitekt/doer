@@ -115,7 +115,7 @@ The band does not wait for `set`: every prompt draws it at once (a title from th
 
 ## Agent office
 
-A pixel office of agents sits above the checklist: the lead is the design manager, helpers show simplified design work (analysing pages, finding patterns, design research). `/office` opens the full pane.
+A pixel office of agents sits above the checklist: the lead is the design manager, helpers say what they are up to in plain, quirky words. The colour key reads write, build, read, research, web, overthink, help. Drawn text is in Geist; speech bubbles keep their comic lettering. `/office` opens the full pane.
 
 ## License
 

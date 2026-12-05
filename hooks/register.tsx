@@ -5,6 +5,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { officeSessionStart, officeCommand, officePrompt, officeToolCall, officeTurn, officeAbove, officePane } from './office'
+import { GEIST, GEIST_FACE } from './geist'
 
 import type { AgentModels, Entry, Git, Item, Job, List, Meter, Progress, Spawn, Status, Sync, Tier } from '../types'
 
@@ -173,12 +174,12 @@ const GLYPHS = { light: glyphs(PALETTES.light), dark: glyphs(PALETTES.dark), mid
 // With a progress file, the active step shows a pixel fill bar for that step in place of 'in progress': a pixel
 // hourglass whose sand falls from the top bulb to the bottom (then it turns over), 21 blocks, and the number.
 // 9 + 6 + 84 + 6 + 34 = 139 px.
-// 'in progress' beside the active step, in the app's serif (Tiempos Text italic, else Georgia).
-// Text has no font setting, so it is a small SVG: 14 px, 5.03 em wide in Tiempos (Georgia 5.07),
+// 'in progress' beside the active step, in Geist italic.
+// Text has no font setting, so it is a small SVG: 14 px,
 // on the same baseline as the body text beside it.
 const BUSY_W = 74
 const busy = (color: string) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${BUSY_W}" height="${LINE}" viewBox="0 0 ${BUSY_W} ${LINE}"><text x="0" y="${BASE}" font-family="'Test Tiempos Text', 'Tiempos Text', Tiempos, Georgia, serif" font-style="italic" font-size="14" fill="${color}">in progress</text></svg>`
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${BUSY_W}" height="${LINE}" viewBox="0 0 ${BUSY_W} ${LINE}"><style>${GEIST_FACE}</style><text x="0" y="${BASE}" font-family="${GEIST}" font-style="italic" font-size="14" fill="${color}">in progress</text></svg>`
 
 const BAR_W = 139
 const FULL_MS = 5000 // how long a finished task keeps its full bar
@@ -221,8 +222,8 @@ const bar = (p: Palette, pct: number, est = false) => {
     : ''
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${BAR_W}" height="${LINE}" viewBox="0 0 ${BAR_W} ${LINE}" shape-rendering="crispEdges">` +
-    `${pixGlass(p)}${blocks}${next}` +
-    `<text x="${TRACK_X + SEGS * 4 + 6}" y="${BASE - 1}" font-family="ui-monospace, 'Cascadia Mono', Consolas, Menlo, monospace" font-size="12" fill="${p.grey}">${est ? '~' : ''}${pct}%</text></svg>`
+    `<style>${GEIST_FACE}</style>${pixGlass(p)}${blocks}${next}` +
+    `<text x="${TRACK_X + SEGS * 4 + 6}" y="${BASE - 1}" font-family="${GEIST}" font-size="12" fill="${p.grey}">${est ? '~' : ''}${pct}%</text></svg>`
   )
 }
 

@@ -1,3 +1,4 @@
+import { GEIST, GEIST_FACE } from './geist'
 import type { Register, AgentInfo } from 'claude-code'
 
 type Role = 'main' | 'sub' | 'mate'
@@ -11,7 +12,7 @@ type Mood =
   | 'surprised'
   | 'sleepy'
   | 'stuck'
-type Kind = 'edit' | 'run' | 'read' | 'web' | 'team' | 'other' | 'none'
+type Kind = 'edit' | 'run' | 'read' | 'search' | 'web' | 'think' | 'team' | 'other' | 'none'
 type Agent = {
   id: string
   name: string
@@ -77,32 +78,32 @@ function describe(x: Record<string, unknown>): string {
   const f = base(s('file_path'))
   switch (t) {
     case 'Read':
-      return f ? 'Analysing ' + short(f, 12) : 'Analysing pages'
+      return f ? 'Squinting at ' + short(f, 12) : 'Squinting hard'
     case 'Edit':
     case 'MultiEdit':
-      return f ? 'Refining ' + short(f, 12) : 'Refining the design'
+      return f ? 'Fussing over ' + short(f, 12) : 'Nudging pixels'
     case 'Write':
-      return f ? 'Drafting ' + short(f, 12) : 'Drafting a page'
+      return f ? 'Doodling ' + short(f, 12) : 'Doodling away'
     case 'Bash':
     case 'PowerShell':
-      return 'Checking the build'
+      return 'Poking the build'
     case 'Grep':
-      return 'Finding patterns'
+      return 'Hunting clues'
     case 'Glob':
-      return 'Surveying pages'
+      return 'Snooping around'
     case 'WebSearch':
-      return 'Design research'
+      return 'Down a rabbit hole'
     case 'WebFetch':
-      return 'Studying references'
+      return 'Peeking online'
     case 'Agent':
     case 'Task':
-      return 'Briefing the team'
+      return 'Rallying pals'
     case 'SendMessage':
-      return 'Syncing with ' + short(s('to'), 8)
+      return 'Psst, ' + short(s('to'), 8)
     case 'TodoWrite':
-      return 'Planning the work'
+      return 'Making a list'
     default:
-      return 'Reviewing the work'
+      return 'Pondering it'
   }
 }
 
@@ -110,7 +111,8 @@ function kind(t: string): Kind {
   if (!t) return 'none'
   if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(t)) return 'edit'
   if (/^(Bash|PowerShell)$/.test(t)) return 'run'
-  if (/^(Read|Grep|Glob|LS)$/.test(t)) return 'read'
+  if (/^(Read|LS)$/.test(t)) return 'read'
+  if (/^(Grep|Glob|WebSearch)$/.test(t)) return 'search'
   if (/^Web/.test(t)) return 'web'
   if (/^(Agent|Task|SendMessage)$/.test(t)) return 'team'
   return 'other'
@@ -139,25 +141,25 @@ function mood(a: Agent, now: number): Mood {
   // Each kind of work gives a different face: curious when reading, intent when writing, wary when running, upbeat on the web or with the team.
   if (a.busy > 0) {
     const k = kind(a.tool)
-    return k === 'read' ? 'thinking' : k === 'web' || k === 'team' ? 'happy' : k === 'run' ? 'surprised' : 'focused'
+    return k === 'read' || k === 'search' ? 'thinking' : k === 'web' || k === 'team' ? 'happy' : k === 'run' ? 'surprised' : 'focused'
   }
   if (now - a.at > 15000) return 'thinking'
   return 'neutral'
 }
 
-const DONE: Partial<Record<Kind, string>> = { read: 'Got it!', edit: 'All written!', run: 'Ran fine!', web: 'Found it!', team: 'Handed off!' }
+const DONE: Partial<Record<Kind, string>> = { read: 'Aha, got it!', edit: 'Nailed it!', run: 'It runs, phew!', search: 'Found a clue!', web: 'Ooh, found it!', team: 'Passed it on!' }
 
 function bubbleText(a: Agent, m: Mood, now: number): string {
-  if (m === 'sleepy') return a.status === 'idle' ? 'Waiting' : 'Finished'
-  if (m === 'stuck') return `Still on it ${ago(now - a.at)}`.trim()
-  if (m === 'happy' && a.status !== 'running') return DONE[kind(a.tool)] ?? 'Done!'
-  if (m === 'error') return kind(a.tool) === 'run' ? 'That broke' : 'Hit a problem'
-  if (a.status === 'stopped') return 'Stopped'
-  if (m === 'sad') return 'Hmm, retrying'
-  if (a.status === 'waiting') return 'Waiting for you'
-  if (a.status === 'pending') return 'Just arrived'
-  if (a.busy === 0 && now - a.at > 15000) return 'Thinking…'
-  return a.say || 'Working'
+  if (m === 'sleepy') return a.status === 'idle' ? 'Tea break' : 'Clocked off'
+  if (m === 'stuck') return `Send help ${ago(now - a.at)}`.trim()
+  if (m === 'happy' && a.status !== 'running') return DONE[kind(a.tool)] ?? 'Ta-da!'
+  if (m === 'error') return kind(a.tool) === 'run' ? 'Oh no, boom' : 'Yikes'
+  if (a.status === 'stopped') return 'Pens down'
+  if (m === 'sad') return 'Oof, again'
+  if (a.status === 'waiting') return 'Your move?'
+  if (a.status === 'pending') return 'Hi, I’m new!'
+  if (a.busy === 0 && now - a.at > 15000) return 'Overthinking…'
+  return a.say || 'Busy bee'
 }
 
 function ago(ms: number): string {
@@ -197,14 +199,16 @@ const TOOLC: Record<Kind, string> = {
   edit: '#6bd68a',
   run: '#ffb347',
   read: '#4aa8ff',
+  search: '#4fd1c5',
   web: '#ff8fc8',
+  think: '#ffe45c',
   team: '#b48bff',
   other: '#9adfe0',
   none: '#2a3550',
 }
-const KEY: Kind[] = ['edit', 'run', 'read', 'web', 'team']
+const KEY: Kind[] = ['edit', 'run', 'read', 'search', 'web', 'think', 'team']
 // Plain-language legend words for each kind of work.
-const KEYWORD: Record<string, string> = { edit: 'writing', run: 'running', read: 'reading', web: 'web', team: 'team' }
+const KEYWORD: Record<string, string> = { edit: 'write', run: 'build', read: 'read', search: 'research', web: 'web', think: 'overthink', team: 'help' }
 const REP = '#b0763f'
 const CHAT = '#1f9d63'
 const GOLD = '#ffd84d'
@@ -212,6 +216,7 @@ const GOLD = '#ffd84d'
 // Themed parts take a class so one stylesheet repaints them in dark mode.
 const STYLE =
   '<style>' +
+  GEIST_FACE +
   '.bg{fill:#ffffff}.f1{fill:#f8e5ca}.f2{fill:#f4dbb9}.wl,.wr{fill:#cfeae2}.bs{fill:#b4d6ce}' +
   '.t{stroke-width:.8}.t.f1{stroke:#f8e5ca}.t.f2{stroke:#f4dbb9}.t.wl,.t.wr{stroke:#cfeae2}' +
   '.wn{fill:#a9d6f2}.bd{fill:#ffffff}.el{fill:#c9a97e}.er{fill:#b8956a}.ch{fill:#fffaf0}.ct{fill:#5a4630}.ink{fill:#3a2a1a}' +
@@ -260,7 +265,7 @@ const EMOTE: Record<Mood, [string, string] | undefined> = {
   stuck: ['?!', '#9a6400'],
 }
 
-// Comic lettering, falling back through common comic faces to any cursive.
+// Comic lettering for the speech bubbles only, falling back through common comic faces.
 const FONT = "'Comic Sans MS','Comic Neue','Chalkboard SE',cursive"
 const BUBBLE_MAX = 11
 const W = 480
@@ -379,7 +384,7 @@ function person(cx: number, by: number, i: number, a: Agent, m: Mood, fs: number
   for (const [col, d] of runs) o += `<path d="${d}" fill="${col}"/>`
   const em = EMOTE[m]
   if (em) {
-    const tx = `<text x="${r1(cx - 17)}" y="${r1(y0 + 4 * s)}" text-anchor="middle" style="font:bold ${r1(fs * 1.3)}px ${FONT};fill:${em[1]}">${em[0]}</text>`
+    const tx = `<text x="${r1(cx - 17)}" y="${r1(y0 + 4 * s)}" text-anchor="middle" style="font:bold ${r1(fs * 1.3)}px ${GEIST};fill:${em[1]}">${em[0]}</text>`
     // Sleepers' z drifts up and fades, over and over.
     o += m === 'sleepy'
       ? `<g>${tx}<animateTransform attributeName="transform" type="translate" values="0 0;3 -8" dur="2.2s" repeatCount="indefinite"/><animate attributeName="opacity" values="1;0" dur="2.2s" repeatCount="indefinite"/></g>`
@@ -437,13 +442,15 @@ function chip(cx: number, y: number, txt: string, fs: number, lead: boolean): st
   const h = fs + 4
   return (
     `<rect x="${r1(cx - w / 2)}" y="${y}" width="${r1(w)}" height="${r1(h)}" ${lead ? `fill="${GOLD}"` : 'class="ch"'}/>` +
-    `<text x="${cx}" y="${r1(y + h - 4)}" text-anchor="middle" ${lead ? `fill="${BROWN}"` : 'class="ct"'} style="font:${r1(fs)}px ${FONT}">${esc(txt)}</text>`
+    `<text x="${cx}" y="${r1(y + h - 4)}" text-anchor="middle" ${lead ? `fill="${BROWN}"` : 'class="ct"'} style="font:${r1(fs)}px ${GEIST}">${esc(txt)}</text>`
   )
 }
 
 function screen(a: Agent, m: Mood): string {
   if (m === 'error' || m === 'sad') return '#ff6b6b'
-  if (m === 'sleepy' || m === 'stuck' || m === 'happy' || ENDED.has(a.status)) return TOOLC.none
+  // Stuck, or quiet for a while mid-task: overthinking.
+  if (a.status === 'running' && (m === 'stuck' || (m === 'thinking' && a.busy === 0))) return TOOLC.think
+  if (m === 'sleepy' || m === 'happy' || ENDED.has(a.status)) return TOOLC.none
   return TOOLC[kind(a.tool)]
 }
 
@@ -764,7 +771,7 @@ function strip(now: number): { svg: string; extra: number } {
   const wall =
     `<clipPath id="wc"><rect x="0" y="22" width="${SW}" height="40"/></clipPath><g clip-path="url(#wc)" shape-rendering="geometricPrecision">${tiles(22, 62, 32, 16, 'wl', 'wr')}</g>`
   const ink = (x: number, y: number, t: string, anchor = 'start') =>
-    `<text x="${x}" y="${y}" text-anchor="${anchor}" class="ink" style="font:${fs - 1}px ${FONT}">${t}</text>`
+    `<text x="${x}" y="${y}" text-anchor="${anchor}" class="ink" style="font:${fs - 1}px ${GEIST}">${t}</text>`
   // The colour key sits right-aligned beside the line key, clear of the bubbles that grow from the left.
   const kw = textW('Now:', fs - 1, false) + 6 + KEY.reduce((s, kd) => s + 13 + textW(KEYWORD[kd] as string, fs - 1, false) + 10, 0)
   const k0 = SW - 300 - kw
@@ -782,7 +789,7 @@ function strip(now: number): { svg: string; extra: number } {
     const w = textW(t, fs) + 14
     key +=
       `<rect x="${r1(SW - 12 - w)}" y="${SH - 24}" width="${r1(w)}" height="${fs + 8}" rx="4" fill="${GOLD}" stroke="${BROWN}" stroke-width="1.2"/>` +
-      `<text x="${r1(SW - 12 - w / 2)}" y="${SH - 24 + fs + 1}" text-anchor="middle" style="font:bold ${fs}px ${FONT};fill:${BROWN}">${t}</text>`
+      `<text x="${r1(SW - 12 - w / 2)}" y="${SH - 24 + fs + 1}" text-anchor="middle" style="font:bold ${fs}px ${GEIST};fill:${BROWN}">${t}</text>`
   }
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SW} ${SH}" width="${SW}" height="${SH}" shape-rendering="crispEdges">` +
@@ -823,15 +830,15 @@ function scene(now: number, width = W): { svg: string; extra: number } {
   const lf = 10 * k
   const tr = (y: number, col: string, dash: boolean, label: string) =>
     `<line x1="${W - 112}" y1="${r1(y - lf * 0.35)}" x2="${W - 88}" y2="${r1(y - lf * 0.35)}" stroke="${col}" stroke-width="2"${dash ? ' stroke-dasharray="5 4"' : ''}/>` +
-    `<text x="${W - 82}" y="${r1(y)}" class="ink" style="font:${r1(lf)}px ${FONT}">${label}</text>`
+    `<text x="${W - 82}" y="${r1(y)}" class="ink" style="font:${r1(lf)}px ${GEIST}">${label}</text>`
   let legend = tr(16 + lf * 0.5, REP, true, 'reports to') + tr(16 + lf * 1.9, CHAT, false, 'chats')
   const ly = SCENE_H - 10
   let kx = 14
-  legend += `<text x="${kx}" y="${r1(ly)}" class="ink" style="font:${r1(lf)}px ${FONT}">Now:</text>`
+  legend += `<text x="${kx}" y="${r1(ly)}" class="ink" style="font:${r1(lf)}px ${GEIST}">Now:</text>`
   kx += textW('Now:', lf, false) + 6
   for (const kd of KEY) {
     legend += `<circle cx="${r1(kx + lf * 0.4)}" cy="${r1(ly - lf * 0.38)}" r="${r1(lf * 0.4)}" fill="${TOOLC[kd]}" stroke="#222" stroke-width="1"/>`
-    legend += `<text x="${r1(kx + lf + 2)}" y="${r1(ly)}" class="ink" style="font:${r1(lf)}px ${FONT}">${KEYWORD[kd]}</text>`
+    legend += `<text x="${r1(kx + lf + 2)}" y="${r1(ly)}" class="ink" style="font:${r1(lf)}px ${GEIST}">${KEYWORD[kd]}</text>`
     kx += lf + 2 + textW(KEYWORD[kd] as string, lf, false) + 9
   }
   if (extra > 0) {
@@ -839,7 +846,7 @@ function scene(now: number, width = W): { svg: string; extra: number } {
     const w = textW(t, fs) + 14
     legend +=
       `<rect x="${r1(W - 12 - w)}" y="${r1(ly - fs - 2)}" width="${r1(w)}" height="${r1(fs + 7)}" rx="4" fill="${GOLD}" stroke="${BROWN}" stroke-width="1.2" shape-rendering="geometricPrecision"/>` +
-      `<text x="${r1(W - 12 - w / 2)}" y="${r1(ly)}" text-anchor="middle" style="font:bold ${r1(fs)}px ${FONT};fill:${BROWN}">${t}</text>`
+      `<text x="${r1(W - 12 - w / 2)}" y="${r1(ly)}" text-anchor="middle" style="font:bold ${r1(fs)}px ${GEIST};fill:${BROWN}">${t}</text>`
   }
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${SCENE_H}" width="${W}" height="${SCENE_H}" shape-rendering="crispEdges">` +
@@ -972,7 +979,7 @@ export async function officePrompt($: any, e: any, next: any) {
   const now = Date.now()
   a.status = 'running'
   a.tool = ''
-  a.say = 'Reviewing the brief'
+  a.say = 'Ooh, a brief!'
   a.at = now
   a.start = now
   redraw()
