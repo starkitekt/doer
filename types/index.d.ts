@@ -74,7 +74,6 @@ declare module 'claude-code' {
     'live-checklist': {
       list: List | null
       isOpen: boolean
-      page: { key: string; start: number } | null
       meter: Meter
       git: Git | null
       sync: Sync | null

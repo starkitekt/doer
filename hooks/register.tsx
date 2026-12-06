@@ -10,9 +10,6 @@ import { GEIST, GEIST_FACE } from './geist'
 import type { AgentModels, Entry, Git, Item, Job, List, Meter, Progress, Spawn, Status, Sync, Tier } from '../types'
 
 const list = atom({ plugin: 'live-checklist', key: 'list' } as const, null)
-// A pager position survives list rebuilds (every progress write makes a new `at`); it resets only when the list is a different one.
-const pageKey = (l: { title: string; items: { text: string }[] }) => `${l.title}|${l.items.length}|${l.items[0]?.text ?? ''}`
-const page = atom({ plugin: 'live-checklist', key: 'page' } as const, null as { key: string; start: number } | null)
 const isOpen = atom({ plugin: 'live-checklist', key: 'isOpen' } as const, true)
 const meter = atom({ plugin: 'live-checklist', key: 'meter' } as const, { tokens: 0, model: '' } as Meter)
 const git = atom({ plugin: 'live-checklist', key: 'git' } as const, null as Git | null)
@@ -1037,18 +1034,6 @@ const registerDoer: Register = (on, options) => {
     return r
   })
 
-  // The mouse wheel over the band moves the Doer's two-row window through every task, in the same space.
-  on('ui.scroll', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const l = await read($, list)
-    const n = l.items.length
-    if (n <= 2 || !e.by) return next(e)
-    const pg = await read($, page)
-    const first = l.items.findIndex(i => i.status !== 'done')
-    const cur = pg && pg.key === pageKey(l) ? pg.start : first < 0 ? Math.max(0, n - 2) : first
-    const start = Math.max(0, Math.min(n - 2, cur + (e.by > 0 ? 1 : -1)))
-    await update($, page, () => ({ key: pageKey(l), start }))
-    return {}
-  })
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next0) => {
     const next = (e2: any) => officeAbove($, e2, next0)
     const l = await read($, list)
@@ -1124,16 +1109,9 @@ const registerDoer: Register = (on, options) => {
     // A step running on an estimate for 3+ minutes with no update: say so, so a slow or stuck tool call is not mistaken for progress.
     const mins = prog?.est && prog.since !== undefined ? Math.floor(((await $.clock.now()) - prog.since) / 60_000) : 0
     const slow = !stale && mins >= 3 ? `Running ${mins}m. If nothing changes, a tool may be slow or stuck.` : ''
-    // A fixed window of two steps keeps the band's height steady: the first two still open, or the last
-    // two when all are done. Everything else is counted in one footnote; the full list lives in the tasks list.
-    const pg = await read($, page)
-    const manual = pg && pg.key === pageKey(l) ? Math.max(0, Math.min(pg.start, l.items.length - 2)) : null
-    const shown = manual !== null ? l.items.slice(manual, manual + 2) : rest.length ? rest.slice(0, 2) : done.slice(-2)
-    const curStart = Math.max(0, l.items.indexOf(shown[0]!))
-    const doneBefore = done.length - shown.filter(i => i.status === 'done').length
-    const hidden = rest.length - shown.filter(i => i.status !== 'done').length
+    // Every step is drawn, so the band grows and shrinks with the list.
+    const shown = l.items
 
-    const goto = (start: number) => update($, page, () => ({ key: pageKey(l), start }))
     const glyph = (s: Status, k: string) =>
       graphic ? (
         s === 'active' ? (
@@ -1170,6 +1148,8 @@ const registerDoer: Register = (on, options) => {
       )
     }
     const jobList = (await read($, jobs)) ?? []
+    const liveIds = new Set(nowItem && live.length ? live.map(a => a.id) : [])
+    const others0 = (await $.agent.list().catch(() => [])).filter(a => ['pending', 'running', 'waiting'].includes(a.status) && !liveIds.has(a.id))
     const jobRow = (j: Job, k: string) => {
       const info = [j.kind, oneLine(j.label, 50), mmss(Math.max(0, now0 - j.since))].filter(Boolean).join(' · ')
       return (
@@ -1237,7 +1217,7 @@ const registerDoer: Register = (on, options) => {
         <Box key={k + 'w'} flexDirection="column" gap="xs">
           {main}
           <Box key={k + 'a'} flexDirection="column" gap="xs" paddingLeft="lg">
-            {live.slice(0, 1).map((a, n) => agentRow(a, k + 'a' + n))}
+            {live.map((a, n) => agentRow(a, k + 'a' + n))}
           </Box>
         </Box>
       )
@@ -1280,19 +1260,9 @@ const registerDoer: Register = (on, options) => {
         </Box>
         <Box key="rows" flexDirection="column" gap="sm">
           {shown.map((i, n) => row(i, 'r' + n))}
-          {l.items.length > 0 ? (
-            l.items.length > 2 && Button ? (
-              <Box key="pager" flexDirection="row" alignItems="center" gap="sm">
-                {note('more', [`${done.length} of ${l.items.length} done`, hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))}
-                <Button key="up" label="▲" onPress={() => goto(Math.max(0, curStart - 1))} />
-                <Button key="down" label="▼" onPress={() => goto(Math.min(l.items.length - 2, curStart + 1))} />
-              </Box>
-            ) : (
-              note('more', [`${done.length} of ${l.items.length} done`, hidden > 0 ? `+${hidden} more` : ''].filter(Boolean).join(' · '))
-            )
-          ) : null}
-          {jobList.slice(0, 1).map((j, n) => jobRow(j, 'j' + n))}
-          {jobList.length > 1 ? note('morejobs', `+${jobList.length - 1} more running`) : null}
+          {l.items.length > 0 ? note('more', `${done.length} of ${l.items.length} done`) : null}
+          {others0.map((a, n) => agentRow(a, 'x' + n))}
+          {jobList.map((j, n) => jobRow(j, 'j' + n))}
           {stale ? note('stale', staleNote) : null}
         </Box>
       </Box>

@@ -169,29 +169,22 @@ test('an unknown status counts as not started', async ($, on) => {
   expect(r).toBe('Checklist shown: 1/4 done.')
 })
 
-test('a thousand steps: the next 2 show, and one note counts the rest', async ($, on) => {
+test('a thousand steps: every one shows, and one note counts the done', async ($, on) => {
   const { set, draw } = await boot($, on)
   const items = [...Array.from({ length: 500 }, (_, n) => step(`done ${n}`, 'done')), ...Array.from({ length: 500 }, (_, n) => step(`todo ${n}`, 'pending'))]
   expect(await set({ title: 'Big', items })).toBe('Checklist shown: 500/1000 done.')
   const { all } = await draw()
-  expect(all).toContain('500 of 1000 done · +498 more')
-  expect(all.filter(t => /^(done|todo) \d+$/.test(t))).toEqual(['todo 0', 'todo 1'])
+  expect(all).toContain('500 of 1000 done')
+  expect(all.filter(t => /^(done|todo) \d+$/.test(t))).toHaveLength(1000)
 })
 
-test('the wheel scrolls the two-row window through every task', async ($, on) => {
+test('the band grows to hold every task, in order', async ($, on) => {
   const { set } = await boot($, on)
   const items = Array.from({ length: 6 }, (_, n) => step(`t${n}`, n < 2 ? 'done' : 'pending'))
   await set({ title: 'P', items })
   const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...PROPS } })
   const rows = async () => (await ui.findAll({ type: 'Text' } as any)).map(t => t.text).filter(t => /^t\d$/.test(t))
-  const wheel = (by: number) => $.ui.scroll({ component: 'AbovePrompt', requestId: PROPS.requestId, by } as any)
-  expect(await rows()).toEqual(['t2', 't3'])
-  await wheel(1)
-  expect(await rows()).toEqual(['t3', 't4'])
-  await wheel(1); await wheel(1); await wheel(1)
-  expect(await rows()).toEqual(['t4', 't5'])
-  await wheel(-1); await wheel(-1); await wheel(-1); await wheel(-1); await wheel(-1)
-  expect(await rows()).toEqual(['t0', 't1'])
+  expect(await rows()).toEqual(['t0', 't1', 't2', 't3', 't4', 't5'])
   await ui.unmount()
 })
 
@@ -217,7 +210,7 @@ test('a fix is trimmed, capped, single-line, and ignored when not a string', asy
 test('every step shows its fix, and a done one reads Fixed', async ($, on) => {
   const { set, draw } = await boot($, on)
   await set({ title: 'T', items: [step('a', 'done', { fix: 'f1' }), step('b', 'active', { fix: 'f2' }), step('c', 'pending', { fix: 'f3' }), step('d', 'wait')] })
-  expect((await draw()).all.filter(t => /^Fix(ed)?: /.test(t))).toEqual(['Fix: f2', 'Fix: f3'])
+  expect((await draw()).all.filter(t => /^Fix(ed)?: /.test(t))).toEqual(['Fixed: f1', 'Fix: f2', 'Fix: f3'])
   await set({ title: 'T2', items: [step('a', 'done', { fix: 'f1' }), step('b', 'done', { fix: 'f2' })] })
   expect((await draw()).all.filter(t => /^Fix(ed)?: /.test(t))).toEqual(['Fixed: f1', 'Fixed: f2'])
 })
@@ -768,8 +761,8 @@ test('an answer that completed closes the steps still to do, and leaves a waitin
   await set({ title: 'T', items: [step('a', 'done'), step('b', 'active'), step('c', 'pending'), step('d', 'wait')] })
   await $.turn.complete(END)
   const s = states((await draw()).svgs)
-  expect(s).toHaveLength(1)
-  expect(s).not.toContain('Done')
+  expect(s).toHaveLength(4)
+  expect(s.filter(x => x === 'Done')).toHaveLength(3)
   expect((await draw()).all).toContain('3 of 4 done')
 })
 
@@ -779,7 +772,7 @@ test('an aborted turn leaves steps still to do alone', async ($, on) => {
   await set({ title: 'T', items: [step('a', 'active'), step('b', 'pending')] })
   await $.turn.complete({ ...END, reason: 'aborted', isAborted: true })
   const d = await draw()
-  expect(states(d.svgs)).toEqual(['Not started'])
+  expect(states(d.svgs)).toEqual(['Done', 'Not started'])
   expect(d.all).toContain('1 of 2 done')
 })
 
@@ -788,7 +781,7 @@ test('wrap_up closes steps still to do', async ($, on) => {
   await set({ title: 'T', items: [step('a', 'active'), step('b', 'pending'), step('c', 'pending')] })
   await wrap()
   const d = await draw()
-  expect(states(d.svgs)).toEqual(['Done', 'Done'])
+  expect(states(d.svgs)).toEqual(['Done', 'Done', 'Done'])
   expect(d.all).toContain('3 of 3 done')
 })
 
