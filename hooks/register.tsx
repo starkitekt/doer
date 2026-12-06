@@ -7,9 +7,10 @@ import type { EngineInterface, Register } from 'claude-code'
 import { officeSessionStart, officeCommand, officePrompt, officeToolCall, officeTurn, officeAbove, officePane } from './office'
 import { GEIST, GEIST_FACE } from './geist'
 
-import type { AgentModels, Entry, Git, Item, Job, List, Meter, Progress, Spawn, Status, Sync, Tier } from '../types'
+import type { AppTask, AgentModels, Entry, Git, Item, Job, List, Meter, Progress, Spawn, Status, Sync, Tier } from '../types'
 
 const list = atom({ plugin: 'live-checklist', key: 'list' } as const, null)
+const appPlan = atom({ plugin: 'live-checklist', key: 'appPlan' } as const, null as AppTask[] | null)
 const isOpen = atom({ plugin: 'live-checklist', key: 'isOpen' } as const, true)
 const meter = atom({ plugin: 'live-checklist', key: 'meter' } as const, { tokens: 0, model: '' } as Meter)
 const git = atom({ plugin: 'live-checklist', key: 'git' } as const, null as Git | null)
@@ -103,6 +104,30 @@ const runTotal = (items: Item[]) => {
 
 const STATUSES: Status[] = ['done', 'active', 'pending', 'wait']
 // A string (or finite number) as one trimmed line, capped; anything else is ''.
+// The app's own task list, followed from its tool calls: a full list replaces; advance, done and start move one.
+const taskStatus = (v: unknown): AppTask['status'] => (v === 'completed' || v === 'in_progress' ? v : 'pending')
+function applyPlan(prev: AppTask[] | null, e: Record<string, unknown>): AppTask[] | null {
+  const list = Array.isArray(e.items) ? e.items : Array.isArray(e.todos) ? e.todos : undefined
+  if (list) {
+    const xs = list
+      .filter((i): i is Record<string, unknown> => !!i && typeof i === 'object')
+      .map(i => ({ text: oneLine(i.content ?? i.text ?? '', 100), status: taskStatus(i.status) }))
+      .filter(i => i.text)
+      .slice(0, 60)
+    return xs.length ? xs : null
+  }
+  if (!prev) return prev
+  const xs = prev.map(x => ({ ...x }))
+  if (e.advance === true) {
+    const k = xs.findIndex(x => x.status === 'in_progress')
+    if (k >= 0) (xs[k] as AppTask).status = 'completed'
+    const n = xs.findIndex(x => x.status === 'pending')
+    if (n >= 0) (xs[n] as AppTask).status = 'in_progress'
+  }
+  if (Array.isArray(e.done)) for (const d of e.done) if (typeof d === 'number' && xs[d - 1]) (xs[d - 1] as AppTask).status = 'completed'
+  if (typeof e.start === 'number' && xs[e.start - 1]) (xs[e.start - 1] as AppTask).status = 'in_progress'
+  return xs
+}
 const oneLine = (v: unknown, max: number) =>
   typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v)) ? String(v).replace(/\s+/g, ' ').trim().slice(0, max) : ''
 
@@ -1017,6 +1042,26 @@ const registerDoer: Register = (on, options) => {
     }
   })
 
+  // The app's own task list is mirrored, read-only, under the band's steps; the band's own list is never touched by it.
+  on('tool.call', { tool: 'mcp__ccd_turn__update_plan' }, async ($, e, next) => {
+    const r = await next(e)
+    try {
+      await update($, appPlan, p => applyPlan(p, e as unknown as Record<string, unknown>))
+    } catch {
+      // Bookkeeping only.
+    }
+    return r
+  })
+  on('tool.call', { tool: 'TodoWrite' }, async ($, e, next) => {
+    const r = await next(e)
+    try {
+      await update($, appPlan, p => applyPlan(p, e as unknown as Record<string, unknown>))
+    } catch {
+      // Bookkeeping only.
+    }
+    return r
+  })
+
   // The turn's end (wrap_up) finishes the band's own running step. Nothing of the app's list is copied.
   on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, async ($, e, next) => {
     const r = await next(e)
@@ -1036,10 +1081,13 @@ const registerDoer: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next0) => {
     const next = (e2: any) => officeAbove($, e2, next0)
-    const l = await read($, list)
-    if (e.props.hasSurvey || l === null) {
+    const l0 = await read($, list)
+    const mirrored = (await read($, appPlan)) ?? []
+    if (e.props.hasSurvey || (l0 === null && mirrored.length === 0)) {
       return next(e)
     }
+    // The app's own tasks alone still draw the band, under a plain title.
+    const l: List = l0 ?? { title: 'Tasks', items: [] }
     // isOpen is kept in state for later use; the band always shows the list.
     await read($, isOpen)
     const ui = $.ui.resolve(e) as unknown as Record<string, any>
@@ -1148,6 +1196,7 @@ const registerDoer: Register = (on, options) => {
       )
     }
     const jobList = (await read($, jobs)) ?? []
+    const appTasks = mirrored
     const liveIds = new Set(nowItem && live.length ? live.map(a => a.id) : [])
     const others0 = (await $.agent.list().catch(() => [])).filter(a => ['pending', 'running', 'waiting'].includes(a.status) && !liveIds.has(a.id))
     const jobRow = (j: Job, k: string) => {
@@ -1223,6 +1272,16 @@ const registerDoer: Register = (on, options) => {
       )
     }
 
+    const appRow = (t: AppTask, k: string) => (
+      <Box key={k} flexDirection="row" alignItems="center" gap="sm">
+        <Box key={k + 'm'} width={7} flexShrink={0} />
+        {glyph(t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : 'pending', k + 'g')}
+        <Text key={k + 't'} color={t.status === 'completed' ? P.accent : 'text'} wrap="truncate-end">
+          {t.text}
+        </Text>
+      </Box>
+    )
+
     // No card or border of its own: the app's grey tray around the band is the frame.
     const own = (
       <Box key="doer" flexDirection="column" paddingX="md" paddingTop={0} paddingBottom={0}>
@@ -1261,6 +1320,8 @@ const registerDoer: Register = (on, options) => {
         <Box key="rows" flexDirection="column" gap="sm">
           {shown.map((i, n) => row(i, 'r' + n))}
           {l.items.length > 0 ? note('more', `${done.length} of ${l.items.length} done`) : null}
+          {appTasks.length > 0 ? note('apphead', `Tasks · ${appTasks.filter(t => t.status === 'completed').length} of ${appTasks.length} done`) : null}
+          {appTasks.map((t, n) => appRow(t, 'a' + n))}
           {others0.map((a, n) => agentRow(a, 'x' + n))}
           {jobList.map((j, n) => jobRow(j, 'j' + n))}
           {stale ? note('stale', staleNote) : null}

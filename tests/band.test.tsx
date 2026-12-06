@@ -637,18 +637,25 @@ test('a survey or an empty list hands the band back to the engine', async ($, on
 const states = (svgs: string[]) => svgs.filter(a => a !== 'in progress' && !a.endsWith('% done'))
 const P = (content: string, status: string) => ({ content, status })
 
-test("the app's task list never reaches the band", async ($, on) => {
+test("the app's task list is mirrored under the band's own steps, and never changes them", async ($, on) => {
   const { set, plan, draw } = await boot($, on)
-  const r = await plan({ items: [P('Read code', 'completed'), P('Fix it', 'in_progress')], scope: 'first_task' })
+  const r = await plan({ items: [P('Read code', 'completed'), P('Fix it', 'in_progress'), P('Ship it', 'pending')], scope: 'first_task' })
   expect(r.result).toBe('Plan shown.')
-  expect((await draw()).all).toEqual(['engine'])
+  let d = await draw()
+  for (const t of ['Read code', 'Fix it', 'Ship it', 'Tasks · 1 of 3 done']) expect(d.all).toContain(t)
   await set({ title: 'Mine', items: [step('Login fails', 'active', { fix: 'Retry once' }), step('Slow page', 'pending', { fix: 'Cache it' })] })
-  for (const input of [{ items: [P('Other', 'in_progress')] }, { advance: true }, { done: [1, 2], start: 2 }]) await plan(input)
-  const d = await draw()
+  d = await draw()
   expect(d.all[0]).toBe('Mine')
-  expect(d.all).not.toContain('Other')
+  expect(d.all).toContain('Fix it')
+  expect(states(d.svgs)).toEqual(['In progress', 'Not started', 'Done', 'In progress', 'Not started'])
+  await plan({ advance: true })
+  d = await draw()
+  expect(d.all).toContain('Tasks · 2 of 3 done')
+  await plan({ items: [P('Only one', 'pending')] })
+  d = await draw()
   expect(d.all).not.toContain('Read code')
-  expect(states(d.svgs)).toEqual(['In progress', 'Not started'])
+  expect(d.all).toContain('Only one')
+  expect(d.all).toContain('Login fails')
 })
 
 test("wrap_up finishes the band's own running step, with its time", async ($, on) => {

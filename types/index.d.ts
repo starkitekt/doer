@@ -66,6 +66,8 @@ export type Progress = { done: number; total: number; est?: boolean; since?: num
 // A generation job in flight (image, video, 3D, or any queued run): shown as a row with its own timer.
 // ref: the id a queued job answered with, so a later result that names it can end the row.
 export type Job = { id: string; kind: string; label: string; since: number; ref?: string }
+// One item of the app's own task list, mirrored read-only under the band's own steps.
+export type AppTask = { text: string; status: 'completed' | 'in_progress' | 'pending' }
 // The model each subagent of this session runs on, by agent id, noted when it spawns.
 export type AgentModels = Record<string, string>
 
@@ -80,6 +82,7 @@ declare module 'claude-code' {
       progress: Progress | null
       agentModels: AgentModels
       jobs: Job[]
+      appPlan: AppTask[] | null
       run: Entry | null
     }
   }

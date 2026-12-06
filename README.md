@@ -109,7 +109,7 @@ In the desktop app, where `/plugin` does not run: click **+** next to the prompt
 
 The mod gives Claude a tool, `set`. Claude calls it with a title and a list of steps, each a problem (`text`), its `fix` and a status (`done`, `active`, `pending` or `wait`), whenever a step starts or finishes. Titles, problems and fixes are kept to one line; a step with no text is skipped, and a blank title reads `Tasks`.
 
-The band does not wait for `set`: every prompt draws it at once (a title from the prompt and one open row), so it shows in every chat. When Claude calls `set` its list takes over; a prompt sent while a step is running keeps that list. Slash commands never draw it. The app's own task list never fills it. When a turn ends, the step still running is ticked off with its tokens and time. Run `claude plugin test .` for the test suite in `tests/`. To make it a habit, add a line like this to your `CLAUDE.md`:
+The band does not wait for `set`: every prompt draws it at once (a title from the prompt and one open row), so it shows in every chat. When Claude calls `set` its list takes over; a prompt sent while a step is running keeps that list. Slash commands never draw it. The app's own task list is listed read-only under Doer's steps, so the band grows to show every task, helper and job. When a turn ends, the step still running is ticked off with its tokens and time. Run `claude plugin test .` for the test suite in `tests/`. To make it a habit, add a line like this to your `CLAUDE.md`:
 
 > For every multi-step task, explain each problem and its fix with the live-checklist tool, and update it at each step.
 
