@@ -1308,7 +1308,12 @@ const registerDoer: Register = (on, options) => {
         </Box>
         <Box key="rows" flexDirection="column" gap="sm">
           {shown.map((i, n) => row(i, 'r' + n))}
-          {l.items.length > 0 ? note('more', `${done.length} of ${l.items.length} done`) : null}
+          {l.items.length > 0 ? (
+            <Box key="overall" flexDirection="row" alignItems="center" gap="sm">
+              {graphic ? <Svg key="ob" source={bar(P, Math.round((done.length / l.items.length) * 100))} alt={`${done.length} of ${l.items.length} steps done`} width={BAR_W} height={LINE} isInteractive /> : null}
+              {note('more', `${done.length} of ${l.items.length} done`)}
+            </Box>
+          ) : null}
           {appTasks.length > 0 ? note('apphead', `Tasks · ${appTasks.filter(t => t.status === 'completed').length} of ${appTasks.length} done`) : null}
           {appTasks.map((t, n) => appRow(t, 'a' + n))}
           {others0.map((a, n) => agentRow(a, 'x' + n))}
