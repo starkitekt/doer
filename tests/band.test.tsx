@@ -168,13 +168,16 @@ test('an unknown status counts as not started', async ($, on) => {
   expect(r).toBe('Checklist shown: 1/4 done.')
 })
 
-test('a thousand steps: every one shows, and one note counts the done', async ($, on) => {
+test('a thousand steps: the band fits the rows it is given, finished ones fold into the count', async ($, on) => {
   const { set, draw } = await boot($, on)
   const items = [...Array.from({ length: 500 }, (_, n) => step(`done ${n}`, 'done')), ...Array.from({ length: 500 }, (_, n) => step(`todo ${n}`, 'pending'))]
   expect(await set({ title: 'Big', items })).toBe('Checklist shown: 500/1000 done.')
   const { all } = await draw()
   expect(all.some(t => t.startsWith('500 of 1000 done'))).toBe(true)
   const rows = all.filter(t => /^(done|todo) \d+$/.test(t))
+  expect(rows.length).toBeLessThanOrEqual(20)
+  expect(rows.some(t => t.startsWith('done'))).toBe(false)
+  expect(rows[0]).toBe('todo 0')
 })
 
 test('the band grows to hold every task, in order', async ($, on) => {
@@ -1178,4 +1181,52 @@ test('rows take the app theme colours, and drawings carry both palettes', async 
   expect(src).toContain('prefers-color-scheme:dark')
   expect(src).toContain('var(--accent)')
   await ui.unmount()
+})
+
+test('a short list shows in full, fixes included, when the rows allow', async ($, on) => {
+  const { set, draw } = await boot($, on)
+  await set({ title: 'S', items: [step('a', 'done', { fix: 'fa' }), step('b', 'pending', { fix: 'fb' })] })
+  const { all } = await draw()
+  expect(all).toContain('Fixed: fa')
+  expect(all).toContain('Fix: fb')
+})
+
+test('a tight band keeps the running step fix and drops the others', async ($, on) => {
+  const { set } = await boot($, on)
+  const items = [step('one', 'done', { fix: 'f1' }), step('two', 'active', { fix: 'f2' }), ...Array.from({ length: 6 }, (_, n) => step(`p${n}`, 'pending', { fix: `g${n}` }))]
+  await set({ title: 'T', items })
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...PROPS, maxRows: 12 } })
+  const t = (await ui.findAll({ type: 'Text' } as any)).map(x => x.text)
+  expect(t).toContain('Fix: f2')
+  expect(t.some(x => x.startsWith('Fix: g'))).toBe(false)
+  await ui.unmount()
+})
+
+test('extreme layout: any list in any number of rows keeps the title, the running step and the count in view', async ($, on) => {
+  const { set } = await boot($, on)
+  const shapes = [1, 2, 3, 5, 8, 13, 30, 80].flatMap(n => [0, 1, 2].map(kind => ({ n, kind })))
+  let checked = 0
+  for (const { n, kind } of shapes) {
+    const items = Array.from({ length: n }, (_, i) => {
+      const status = kind === 0 ? 'pending' : kind === 1 ? (i < n / 2 ? 'done' : i === Math.floor(n / 2) ? 'active' : 'pending') : i === n - 1 ? 'active' : 'done'
+      return step(`s${n}x${kind}x${i}`, status, { fix: `fix for ${i}` })
+    })
+    await set({ title: `Title ${n}`, items })
+    for (const maxRows of [3, 5, 6, 8, 10, 12, 15, 20, 30, 60, 200]) {
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...PROPS, maxRows } })
+      const texts = (await ui.findAll({ type: 'Text' } as any)).map(x => String(x.text))
+      expect(texts).toContain(`Title ${n}`)
+      const rows = texts.filter(x => /^s\d+x\dx\d+$/.test(x))
+      const active = items.find(i => i.status === 'active')
+      if (active) expect(rows).toContain(active.text)
+      if (n > 1) expect(texts.some(x => /^\d+ of \d+ done/.test(x))).toBe(true)
+      if (rows.length === 0) throw new Error(`no rows: n=${n} kind=${kind} maxRows=${maxRows} texts=${texts.slice(0, 8).join('|')}`)
+      expect(rows.length).toBeLessThanOrEqual(Math.max(1, maxRows >= 60 ? n : maxRows))
+      // Nothing is ever drawn twice.
+      expect(new Set(rows).size).toBe(rows.length)
+      await ui.unmount()
+      checked += 1
+    }
+  }
+  expect(checked).toBe(shapes.length * 11)
 })

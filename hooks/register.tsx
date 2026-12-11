@@ -1162,7 +1162,7 @@ const registerDoer: Register = (on, options) => {
     const mins = prog?.est && prog.since !== undefined ? Math.floor(((await $.clock.now()) - prog.since) / 60_000) : 0
     const slow = !stale && mins >= 3 ? `Running ${mins}m. If nothing changes, a tool may be slow or stuck.` : ''
     // Every step is drawn, so the band grows and shrinks with the list.
-    const shown = l.items
+    let lvl = 0 // how tight the band must be to fit the rows the app gives it (set below)
 
     const glyph = (s: Status, k: string) =>
       graphic ? (
@@ -1218,7 +1218,7 @@ const registerDoer: Register = (on, options) => {
       const isDone = i.status === 'done'
       const isNow = i.status === 'active' || isCur(i)
       const took = stats(liveOf(i))
-      const why = [explain(i), i === jobItem && slow ? slow : ''].filter(Boolean).join(' · ')
+      const why = lvl >= 1 && !(i.status === 'active' || isCur(i)) ? '' : [explain(i), i === jobItem && slow ? slow : ''].filter(Boolean).join(' · ')
       const line = (
         <Box key="l" flexDirection="row" alignItems="center" gap="sm">
           <Text key="t" color="text" weight="regular" wrap="truncate-end">
@@ -1286,6 +1286,21 @@ const registerDoer: Register = (on, options) => {
       </Box>
     )
 
+    // The app gives the band at most maxRows rows and scrolls the rest out of sight, which hides the title or the last
+    // task. So when everything will not fit, tighten in steps: fixes only on the running step, then finished rows fold
+    // into the counts, then the furthest pending ones. With room, every task, helper and job shows in full.
+    const maxRows = typeof e.props?.maxRows === 'number' ? e.props.maxRows : 999
+    const open0 = (l.items as Item[]).filter(i => i.status !== 'done')
+    const openSteps = open0.length ? open0 : (l.items as Item[]).slice(-1)
+    const openApp = appTasks.filter(t => t.status !== 'completed')
+    const fits = (level: number) => {
+      const st = level >= 2 ? openSteps : l.items
+      const ap = level >= 2 ? openApp : appTasks
+      const fixes = st.filter(i => (level >= 1 ? i.status === 'active' : true) && !!explain(i)).length
+      const rows = 2 + (l.items.length > 1 ? (level >= 1 ? 1 : 2) : 0) + st.length + fixes + (appTasks.length ? 1 + ap.length : 0) + others0.length + jobList.length + (stale ? 1 : 0)
+      return rows * 1.15 + 1 <= maxRows
+    }
+    while (lvl < 3 && !fits(lvl)) lvl += 1
     // No card or border of its own: the app's grey tray around the band is the frame.
     const own = (
       <Box key="doer" flexDirection="column" paddingX="md" paddingTop={0} paddingBottom={0}>
@@ -1295,6 +1310,11 @@ const registerDoer: Register = (on, options) => {
               {l.title}
             </Text>
           </Box>
+          {lvl >= 1 && l.items.length > 1 ? (
+            <Text key="ofn" size="footnote" color="text" tabular>
+              {`${done.length} of ${l.items.length} done`}
+            </Text>
+          ) : null}
           {routed ? (
             <Text key="routed" size="footnote" color="text" wrap="truncate-end">
               {routed}
@@ -1324,13 +1344,13 @@ const registerDoer: Register = (on, options) => {
         <Box key="rows" flexDirection="column" gap="sm">
           {l.items.length > 1 ? (
             <Box key="overall" flexDirection="column" gap="xs">
-              {note('more', `${done.length} of ${l.items.length} done · ${Math.round((done.length / l.items.length) * 100)}%`)}
+              {lvl >= 1 ? null : note('more', `${done.length} of ${l.items.length} done · ${Math.round((done.length / l.items.length) * 100)}%`)}
               {graphic ? <Svg key="ob" source={wideBar(P, Math.round((done.length / l.items.length) * 100))} alt={`${done.length} of ${l.items.length} steps done`} height={LINE} isInteractive /> : null}
             </Box>
           ) : null}
-          {shown.map((i, n) => row(i, 'r' + n))}
+          {(lvl >= 2 ? openSteps : l.items).slice(0, lvl >= 3 ? Math.max(1, maxRows - 6) : undefined).map((i, n) => row(i, 'r' + n))}
           {appTasks.length > 0 ? note('apphead', `Tasks · ${appTasks.filter(t => t.status === 'completed').length} of ${appTasks.length} done`) : null}
-          {appTasks.map((t, n) => appRow(t, 'a' + n))}
+          {(lvl >= 2 ? openApp : appTasks).slice(0, lvl >= 3 ? Math.max(0, maxRows - 7 - Math.max(1, maxRows - 6)) : undefined).map((t, n) => appRow(t, 'a' + n))}
           {others0.map((a, n) => agentRow(a, 'x' + n))}
           {jobList.map((j, n) => jobRow(j, 'j' + n))}
           {stale ? note('stale', staleNote) : null}
