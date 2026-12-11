@@ -163,9 +163,9 @@ const SET_TOOL = 'mcp__live-checklist__set'
 // 'mid' is for a theme the band cannot tell; its blue is the best balance for both (3.85:1).
 type Palette = { accent: string; deep: string; track: number; tick: string; grey: string; ring: string; open: string; fill: string; ink: string }
 const PALETTES: Record<'light' | 'dark' | 'mid', Palette> = {
-  light: { accent: '#1757AC', deep: '#0A2C66', track: 0.55, tick: '#FFFFFF', grey: '#62656B', ring: '#5F6672', open: '#BEC1C7', fill: '#BEC1C7', ink: '#62656B' },
-  dark: { accent: '#6AABF1', deep: '#2570CC', track: 0.2, tick: '#1F1E1D', grey: '#9F9FA3', ring: '#80808A', open: '#BEC1C7', fill: '#BEC1C7', ink: '#9F9FA3' },
-  mid: { accent: '#2370CD', deep: '#0F4A96', track: 0.4, tick: '#FFFFFF', grey: '#8A9099', ring: '#8A9099', open: '#BEC1C7', fill: '#BEC1C7', ink: '#8A9099' },
+  light: { accent: '#0E3D7E', deep: '#02112A', track: 0.55, tick: '#FFFFFF', grey: '#45484D', ring: '#45484D', open: '#BEC1C7', fill: '#BEC1C7', ink: '#45484D' },
+  dark: { accent: '#9DC8F7', deep: '#3F88E0', track: 0.2, tick: '#1F1E1D', grey: '#BDBDC1', ring: '#BDBDC1', open: '#BEC1C7', fill: '#BEC1C7', ink: '#BDBDC1' },
+  mid: { accent: '#2F6FCB', deep: '#124585', track: 0.4, tick: '#FFFFFF', grey: '#6B7079', ring: '#8A9099', open: '#BEC1C7', fill: '#BEC1C7', ink: '#6B7079' },
 }
 
 // Rows are the app's own Text, so they take the person's interface font and size (body is 14 px
