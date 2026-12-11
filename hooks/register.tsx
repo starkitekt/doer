@@ -163,7 +163,7 @@ const SET_TOOL = 'mcp__live-checklist__set'
 // 'mid' is for a theme the band cannot tell; its blue is the best balance for both (3.85:1).
 type Palette = { accent: string; deep: string; track: string | number; tick: string; grey: string; ring: string; open: string; fill: string; ink: string }
 const PALETTES: Record<'light' | 'dark' | 'mid', Palette> = {
-  light: { accent: '#0E3D7E', deep: '#02112A', track: 0.55, tick: '#FFFFFF', grey: '#45484D', ring: '#45484D', open: '#BEC1C7', fill: '#BEC1C7', ink: '#45484D' },
+  light: { accent: '#2370CD', deep: '#0F4A96', track: 0.55, tick: '#FFFFFF', grey: '#45484D', ring: '#45484D', open: '#BEC1C7', fill: '#BEC1C7', ink: '#45484D' },
   dark: { accent: '#9DC8F7', deep: '#3F88E0', track: 0.2, tick: '#1F1E1D', grey: '#BDBDC1', ring: '#BDBDC1', open: '#BEC1C7', fill: '#BEC1C7', ink: '#BDBDC1' },
   mid: { accent: '#2F6FCB', deep: '#124585', track: 0.4, tick: '#FFFFFF', grey: '#6B7079', ring: '#8A9099', open: '#BEC1C7', fill: '#BEC1C7', ink: '#6B7079' },
 }
@@ -242,6 +242,16 @@ const bar = (p: Palette, pct: number, est = false) => {
   )
 }
 
+// The overall bar runs the full width of the band: the markup is drawn wide, with no width prop, so it takes the
+// room the band has and stretches to it (preserveAspectRatio none keeps the 20 px height).
+const WIDE = 1000
+const wideBar = (p: Palette, pct: number) => {
+  const w = Math.max(pct > 0 ? TRACK_H : 0, Math.round((WIDE * Math.min(100, Math.max(0, pct))) / 100))
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDE}" height="${LINE}" viewBox="0 0 ${WIDE} ${LINE}" preserveAspectRatio="none">${SCHEME}` +
+    `${track(p, 0, WIDE)}${w > 0 ? stripes(p, 0, w, 'wb') : ''}</svg>`
+  )
+}
 const ALT: Record<Status, string> = { done: 'Done', active: 'In progress', pending: 'Not started', wait: 'Waiting on you' }
 const TEXT_MARK: Record<Status, string> = { done: '✓', active: '◌', pending: '○', wait: '○' }
 
@@ -1111,7 +1121,13 @@ const registerDoer: Register = (on, options) => {
     // Rounded first, so the colour matches the number shown; not a number, no gauge.
     const rawPct = usage?.context.percent
     const pct = typeof rawPct === 'number' && Number.isFinite(rawPct) ? Math.min(100, Math.max(0, Math.round(rawPct))) : undefined
-    const total = runTotal(l.items)
+    // A step that is still running counts its tokens and time so far, so the figures move while work goes on.
+    const nowT = await $.clock.now()
+    const liveOf = (i: Item): Item =>
+      i.status === 'active' && i.startedAt !== undefined && i.startTok !== undefined
+        ? { ...i, status: 'done', tokens: Math.max(0, (m?.tokens ?? 0) - i.startTok), ms: Math.max(0, nowT - i.startedAt) }
+        : i
+    const total = runTotal(l.items.map(liveOf))
     // Where this prompt's subagents went: "Haiku 2 · Opus 1".
     const placed = new Map<string, number>()
     for (const sp of (await read($, run))?.spawns ?? []) placed.set(shortModel(sp.model), (placed.get(shortModel(sp.model)) ?? 0) + 1)
@@ -1201,7 +1217,7 @@ const registerDoer: Register = (on, options) => {
     const row = (i: Item, k: string) => {
       const isDone = i.status === 'done'
       const isNow = i.status === 'active' || isCur(i)
-      const took = stats(i)
+      const took = stats(liveOf(i))
       const why = [explain(i), i === jobItem && slow ? slow : ''].filter(Boolean).join(' · ')
       const line = (
         <Box key="l" flexDirection="row" alignItems="center" gap="sm">
@@ -1307,9 +1323,9 @@ const registerDoer: Register = (on, options) => {
         </Box>
         <Box key="rows" flexDirection="column" gap="sm">
           {l.items.length > 1 ? (
-            <Box key="overall" flexDirection="row" alignItems="center" gap="sm">
-              {graphic ? <Svg key="ob" source={bar(P, Math.round((done.length / l.items.length) * 100))} alt={`${done.length} of ${l.items.length} steps done`} width={BAR_W} height={LINE} isInteractive /> : null}
-              {note('more', `${done.length} of ${l.items.length} done`)}
+            <Box key="overall" flexDirection="column" gap="xs">
+              {note('more', `${done.length} of ${l.items.length} done · ${Math.round((done.length / l.items.length) * 100)}%`)}
+              {graphic ? <Svg key="ob" source={wideBar(P, Math.round((done.length / l.items.length) * 100))} alt={`${done.length} of ${l.items.length} steps done`} height={LINE} isInteractive /> : null}
             </Box>
           ) : null}
           {shown.map((i, n) => row(i, 'r' + n))}

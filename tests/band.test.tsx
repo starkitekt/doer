@@ -753,7 +753,7 @@ test('an answer that completed closes the steps still to do, and leaves a waitin
   const s = states((await draw()).svgs)
   expect(s).toHaveLength(4)
   expect(s.filter(x => x === 'Done')).toHaveLength(3)
-  expect((await draw()).all).toContain('3 of 4 done')
+  expect((await draw()).all.some(t => t.startsWith('3 of 4 done'))).toBe(true)
 })
 
 test('an aborted turn leaves steps still to do alone', async ($, on) => {
@@ -763,7 +763,7 @@ test('an aborted turn leaves steps still to do alone', async ($, on) => {
   await $.turn.complete({ ...END, reason: 'aborted', isAborted: true })
   const d = await draw()
   expect(states(d.svgs)).toEqual(['Done', 'Not started'])
-  expect(d.all).toContain('1 of 2 done')
+  expect(d.all.some(t => t.startsWith('1 of 2 done'))).toBe(true)
 })
 
 test('wrap_up closes steps still to do', async ($, on) => {
@@ -772,7 +772,7 @@ test('wrap_up closes steps still to do', async ($, on) => {
   await wrap()
   const d = await draw()
   expect(states(d.svgs)).toEqual(['Done', 'Done', 'Done'])
-  expect(d.all).toContain('3 of 3 done')
+  expect(d.all.some(t => t.startsWith('3 of 3 done'))).toBe(true)
 })
 
 test('a finished list survives the next prompt, without a stale note', async ($, on) => {
