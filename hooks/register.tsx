@@ -161,11 +161,11 @@ const SET_TOOL = 'mcp__live-checklist__set'
 // The header and task text use the app's own 'text' colour, so they match the chat in every theme;
 // grey is for the model column, stats and notes. ring: the active spinner. open: the to-do circles, one solid grey in every theme (1.6:1 on the tray, so it reads without competing with text).
 // 'mid' is for a theme the band cannot tell; its green is the best balance for both (3.85:1).
-type Palette = { accent: string; tick: string; grey: string; ring: string; open: string; fill: string; ink: string }
+type Palette = { accent: string; deep: string; tick: string; grey: string; ring: string; open: string; fill: string; ink: string }
 const PALETTES: Record<'light' | 'dark' | 'mid', Palette> = {
-  light: { accent: '#127338', tick: '#FFFFFF', grey: '#62656B', ring: '#5F6672', open: '#BEC1C7', fill: '#BEC1C7', ink: '#62656B' },
-  dark: { accent: '#2DB65F', tick: '#1F1E1D', grey: '#9F9FA3', ring: '#80808A', open: '#BEC1C7', fill: '#BEC1C7', ink: '#9F9FA3' },
-  mid: { accent: '#1F934A', tick: '#FFFFFF', grey: '#8A9099', ring: '#8A9099', open: '#BEC1C7', fill: '#BEC1C7', ink: '#8A9099' },
+  light: { accent: '#127338', deep: '#0A4D25', tick: '#FFFFFF', grey: '#62656B', ring: '#5F6672', open: '#BEC1C7', fill: '#BEC1C7', ink: '#62656B' },
+  dark: { accent: '#2DB65F', deep: '#1E8A47', tick: '#1F1E1D', grey: '#9F9FA3', ring: '#80808A', open: '#BEC1C7', fill: '#BEC1C7', ink: '#9F9FA3' },
+  mid: { accent: '#1F934A', deep: '#157A3C', tick: '#FFFFFF', grey: '#8A9099', ring: '#8A9099', open: '#BEC1C7', fill: '#BEC1C7', ink: '#8A9099' },
 }
 
 // Rows are the app's own Text, so they take the person's interface font and size (body is 14 px
@@ -179,23 +179,19 @@ const D = 10.08
 const svg = (body: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${BOX}" height="${LINE}" viewBox="0 0 ${BOX} ${LINE}"><g transform="translate(0 ${BASE - D / 2 - BOX / 2})">${body}</g></svg>`
 
-// done: green disc with a tick. active: four grey arcs turning once every 6 s over a 10% green fill
-// (r 4.48, circumference 28.15 = 4 x 7.04). pending / wait: a plain filled circle.
+// done: green disc with a tick. active: a green dot that blinks once a second. pending / wait: a plain filled circle.
 const glyphs = (p: Palette): Record<Status, string> => {
   const c = BOX / 2
   const clear = svg(`<circle cx="${c}" cy="${c}" r="${D / 2 - 0.5}" fill="${p.fill}" stroke="${p.open}" stroke-width="1"/>`)
   return {
     done: svg(`<circle cx="${c}" cy="${c}" r="${D / 2}" fill="${p.accent}"/><path d="M3.72 6.12l1.56 1.56 3-3.16" fill="none" stroke="${p.tick}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>`),
-    active: svg(`<circle cx="${c}" cy="${c}" r="${D / 2}" fill="${p.accent}" fill-opacity="0.1"/><circle cx="${c}" cy="${c}" r="4.48" fill="none" stroke="${p.ring}" stroke-width="1.2" stroke-dasharray="4.1 2.94" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 ${c} ${c}" to="360 ${c} ${c}" dur="6s" repeatCount="indefinite"/></circle>`),
+    active: svg(`<circle cx="${c}" cy="${c}" r="${D / 2}" fill="${p.accent}"><animate attributeName="opacity" values="1;0.15;1" dur="1s" repeatCount="indefinite" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1"/></circle>`),
     pending: clear,
     wait: clear,
   }
 }
 const GLYPHS = { light: glyphs(PALETTES.light), dark: glyphs(PALETTES.dark), mid: glyphs(PALETTES.mid) }
 
-// With a progress file, the active step shows a pixel fill bar for that step in place of 'in progress': a pixel
-// hourglass whose sand falls from the top bulb to the bottom (then it turns over), 21 blocks, and the number.
-// 9 + 6 + 84 + 6 + 34 = 139 px.
 // 'in progress' beside the active step, in Geist italic.
 // Text has no font setting, so it is a small SVG: 14 px,
 // on the same baseline as the body text beside it.
@@ -203,49 +199,40 @@ const BUSY_W = 74
 const busy = (color: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${BUSY_W}" height="${LINE}" viewBox="0 0 ${BUSY_W} ${LINE}"><style>${GEIST_FACE}</style><text x="0" y="${BASE}" font-family="${GEIST}" font-style="italic" font-size="14" fill="${color}">in progress</text></svg>`
 
+// Loaders, after the blinking progress loader reference: a dot that blinks while a step runs, and a rounded
+// bar (10 px tall) whose stripes sweep across its fill. The bar fills to the step's percent; a helper or job
+// has no percent, so its bar is a full sweep of stripes, after the same blinking dot.
 const BAR_W = 139
 const FULL_MS = 5000 // how long a finished task keeps its full bar
-const TRACK_X = 15
-const SEGS = 21
-const PX = 1 // 9 x 9 px, the same size as the status circle (10 px)
-const GLASS = ['..#####..', '..#...#..', '..#...#..', '...#.#...', '....#....', '...#.#...', '..#...#..', '..#...#..', '..#####..']
-// Classic pixel hourglass: a flat cap at each end, flush with the walls, walls that taper to a one-pixel neck. The top sand drains from its
-// surface down while the bottom one builds up as a mound, with the neck pixel blinking as the stream.
-const SAND_TOP: [number, number, number][] = [[1, 3, 5], [2, 3, 5], [3, 4, 4]]
-const SAND_BOT: [number, number, number][] = [[7, 3, 5], [6, 3, 5], [5, 4, 4]]
-const px = (c: number, r: number, w: number, fill: string) => `<rect x="${c * PX}" y="${r * PX + 6}" width="${w * PX}" height="${PX}" fill="${fill}"/>`
-const fade = (on: boolean, t: number) =>
-  `<animate attributeName="opacity" calcMode="discrete" values="${on ? '1;0;0' : '0;1;1'}" keyTimes="0;${t};1" dur="4s" repeatCount="indefinite"/>`
-const pixGlass = (p: Palette) => {
-  const glass = GLASS.flatMap((row, r) => [...row].flatMap((ch, c) => (ch === '#' ? [px(c, r, 1, p.ring)] : []))).join('')
-  const top = SAND_TOP.map(([r, a, b], i) => `<g>${px(a, r, b - a + 1, p.accent)}${fade(true, 0.3 + i * 0.22)}</g>`).join('')
-  const bot = SAND_BOT.map(([r, a, b], i) => `<g opacity="0">${px(a, r, b - a + 1, p.accent)}${fade(false, 0.3 + i * 0.22)}</g>`).join('')
-  const stream = `<g>${px(4, 4, 1, p.accent)}<animate attributeName="opacity" calcMode="discrete" values="1;0;1;0;1;0" keyTimes="0;0.15;0.3;0.45;0.6;0.78" dur="4s" repeatCount="indefinite"/></g>`
-  const turn = `<animateTransform attributeName="transform" type="rotate" calcMode="discrete" values="0 4.5 10.5;90 4.5 10.5;180 4.5 10.5" keyTimes="0;0.88;0.94" dur="4s" repeatCount="indefinite"/>`
-  return `<g>${glass}${top}${bot}${stream}${turn}</g>`
+const TRACK_X = 0
+const TRACK_W = 100
+const TRACK_H = 10
+const TRACK_Y = 5
+const blink = `<animate attributeName="opacity" values="1;0.15;1" dur="1s" repeatCount="indefinite" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1"/>`
+// Stripes at 45 degrees, accent against a deeper accent, sliding one period (20 px) every 0.8 s.
+const stripes = (p: Palette, x: number, w: number, id: string) => {
+  const n = Math.ceil(w / 20) + 3
+  const bands = Array.from({ length: n }, (_, i) => `<polygon points="${i * 20 - 20},${TRACK_Y + TRACK_H} ${i * 20 - 9},${TRACK_Y + TRACK_H} ${i * 20 + 1},${TRACK_Y} ${i * 20 - 10},${TRACK_Y}" fill="${p.deep}"/>`).join('')
+  return (
+    `<clipPath id="${id}"><rect x="${x}" y="${TRACK_Y}" width="${w}" height="${TRACK_H}" rx="${TRACK_H / 2}"/></clipPath>` +
+    `<g clip-path="url(#${id})"><rect x="${x}" y="${TRACK_Y}" width="${w}" height="${TRACK_H}" fill="${p.accent}"/>` +
+    `<g transform="translate(${x} 0)"><g>${bands}<animateTransform attributeName="transform" type="translate" from="0 0" to="20 0" dur="0.8s" repeatCount="indefinite"/></g></g></g>`
+  )
 }
-// A running helper has no percentage, so its bar is a striped pill whose stripes slide, after the same pixel hourglass.
+const track = (p: Palette, x: number, w: number) => `<rect x="${x}" y="${TRACK_Y}" width="${w}" height="${TRACK_H}" rx="${TRACK_H / 2}" fill="${p.fill}" fill-opacity="0.55"/>`
+// A running helper or job has no percentage: a blinking dot, then a bar of sweeping stripes.
 const AGENT_BAR_W = 15 + 84
 const agentBar = (p: Palette) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${AGENT_BAR_W}" height="${LINE}" viewBox="0 0 ${AGENT_BAR_W} ${LINE}" shape-rendering="crispEdges">${pixGlass(p)}` +
-  `<defs><pattern id="st" width="6" height="9" patternUnits="userSpaceOnUse"><rect width="3" height="9" fill="${p.accent}"/><rect x="3" width="3" height="9" fill="${p.accent}" opacity="0.4"/>` +
-  `<animateTransform attributeName="patternTransform" type="translate" calcMode="discrete" values="0 0;1 0;2 0;3 0;4 0;5 0" dur="0.6s" repeatCount="indefinite"/></pattern></defs>` +
-  `<rect x="${TRACK_X}" y="6" width="84" height="9" fill="${p.fill}" fill-opacity="0.55"/><rect x="${TRACK_X}" y="6" width="84" height="9" fill="url(#st)"/></svg>`
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${AGENT_BAR_W}" height="${LINE}" viewBox="0 0 ${AGENT_BAR_W} ${LINE}">` +
+  `<circle cx="5" cy="10" r="4" fill="${p.accent}">${blink}</circle>${track(p, TRACK_X + 15, 84)}${stripes(p, 15, 84, 'ab')}</svg>`
 const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
 const startedAt = new Map<string, number>()
 const bar = (p: Palette, pct: number, est = false) => {
-  const lit = Math.min(SEGS, Math.max(pct > 0 ? 1 : 0, Math.round((SEGS * pct) / 100)))
-  const blocks = Array.from({ length: SEGS }, (_, i) => {
-    const x = TRACK_X + i * 4
-    return `<rect x="${x}" y="8" width="3" height="6" fill="${i < lit ? p.accent : p.fill}"${i < lit ? '' : ' fill-opacity="0.55"'}/>`
-  }).join('')
-  const next = lit < SEGS
-    ? `<rect x="${TRACK_X + lit * 4}" y="8" width="3" height="6" fill="${p.accent}" opacity="0"><animate attributeName="opacity" calcMode="discrete" values="0;1" keyTimes="0;0.5" dur="1s" repeatCount="indefinite"/></rect>`
-    : ''
+  const w = Math.max(pct > 0 ? TRACK_H : 0, Math.round((TRACK_W * Math.min(100, Math.max(0, pct))) / 100))
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${BAR_W}" height="${LINE}" viewBox="0 0 ${BAR_W} ${LINE}" shape-rendering="crispEdges">` +
-    `<style>${GEIST_FACE}</style>${pixGlass(p)}${blocks}${next}` +
-    `<text x="${TRACK_X + SEGS * 4 + 6}" y="${BASE - 1}" font-family="${GEIST}" font-size="12" fill="${p.grey}">${est ? '~' : ''}${pct}%</text></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${BAR_W}" height="${LINE}" viewBox="0 0 ${BAR_W} ${LINE}">` +
+    `<style>${GEIST_FACE}</style>${track(p, TRACK_X, TRACK_W)}${w > 0 ? stripes(p, TRACK_X, w, 'pb') : ''}` +
+    `<text x="${TRACK_X + TRACK_W + 8}" y="${BASE - 1}" font-family="${GEIST}" font-size="12" fill="${p.grey}">${est ? '~' : ''}${pct}%</text></svg>`
   )
 }
 
