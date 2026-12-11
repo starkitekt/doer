@@ -156,16 +156,16 @@ const PROMPT_SECTION = {
 } as const
 const SET_TOOL = 'mcp__live-checklist__set'
 
-// Colours per theme. Text and green sit as light as they can while still at least 5:1:
+// Colours per theme. Text and blue sit as light as they can while still at least 5:1:
 // light on the app's grey tray (#F0F0EF), dark on #1F1E1D, #262624 and #30302E.
 // The header and task text use the app's own 'text' colour, so they match the chat in every theme;
 // grey is for the model column, stats and notes. ring: the active spinner. open: the to-do circles, one solid grey in every theme (1.6:1 on the tray, so it reads without competing with text).
-// 'mid' is for a theme the band cannot tell; its green is the best balance for both (3.85:1).
+// 'mid' is for a theme the band cannot tell; its blue is the best balance for both (3.85:1).
 type Palette = { accent: string; deep: string; tick: string; grey: string; ring: string; open: string; fill: string; ink: string }
 const PALETTES: Record<'light' | 'dark' | 'mid', Palette> = {
-  light: { accent: '#127338', deep: '#0A4D25', tick: '#FFFFFF', grey: '#62656B', ring: '#5F6672', open: '#BEC1C7', fill: '#BEC1C7', ink: '#62656B' },
-  dark: { accent: '#2DB65F', deep: '#1E8A47', tick: '#1F1E1D', grey: '#9F9FA3', ring: '#80808A', open: '#BEC1C7', fill: '#BEC1C7', ink: '#9F9FA3' },
-  mid: { accent: '#1F934A', deep: '#157A3C', tick: '#FFFFFF', grey: '#8A9099', ring: '#8A9099', open: '#BEC1C7', fill: '#BEC1C7', ink: '#8A9099' },
+  light: { accent: '#1757AC', deep: '#0E3D7E', tick: '#FFFFFF', grey: '#62656B', ring: '#5F6672', open: '#BEC1C7', fill: '#BEC1C7', ink: '#62656B' },
+  dark: { accent: '#6AABF1', deep: '#338CED', tick: '#1F1E1D', grey: '#9F9FA3', ring: '#80808A', open: '#BEC1C7', fill: '#BEC1C7', ink: '#9F9FA3' },
+  mid: { accent: '#2370CD', deep: '#1757AC', tick: '#FFFFFF', grey: '#8A9099', ring: '#8A9099', open: '#BEC1C7', fill: '#BEC1C7', ink: '#8A9099' },
 }
 
 // Rows are the app's own Text, so they take the person's interface font and size (body is 14 px
@@ -179,7 +179,7 @@ const D = 10.08
 const svg = (body: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${BOX}" height="${LINE}" viewBox="0 0 ${BOX} ${LINE}"><g transform="translate(0 ${BASE - D / 2 - BOX / 2})">${body}</g></svg>`
 
-// done: green disc with a tick. active: a green dot that blinks once a second. pending / wait: a plain filled circle.
+// done: blue disc with a tick. active: a blue dot that blinks once a second. pending / wait: a plain filled circle.
 const glyphs = (p: Palette): Record<Status, string> => {
   const c = BOX / 2
   const clear = svg(`<circle cx="${c}" cy="${c}" r="${D / 2 - 0.5}" fill="${p.fill}" stroke="${p.open}" stroke-width="1"/>`)
