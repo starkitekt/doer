@@ -4,7 +4,7 @@
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import { officeSessionStart, officeCommand, officePrompt, officeToolCall, officeTurn, officeAbove, officePane } from './office'
+import { officeSessionStart, officeCommand, officePrompt, officeToolCall, officeTurn, officePane } from './office'
 import { GEIST, GEIST_FACE } from './geist'
 
 import type { AppTask, AgentModels, Entry, Git, Item, Job, List, Meter, Progress, Spawn, Status, Sync, Tier } from '../types'
@@ -1079,11 +1079,13 @@ const registerDoer: Register = (on, options) => {
     return r
   })
 
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next0) => {
-    const next = (e2: any) => officeAbove($, e2, next0)
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    // The office strip is hidden for now: no room for it beside the tasks. /office still opens its pane.
     const l0 = await read($, list)
     const mirrored = (await read($, appPlan)) ?? []
-    if (e.props.hasSurvey || (l0 === null && mirrored.length === 0)) {
+    // Background jobs alone are reason enough to draw the band.
+    const idle = l0 === null && mirrored.length === 0 && ((await read($, jobs)) ?? []).length === 0
+    if (e.props.hasSurvey || idle) {
       return next(e)
     }
     // The app's own tasks alone still draw the band, under a plain title.
@@ -1158,10 +1160,7 @@ const registerDoer: Register = (on, options) => {
     const mins = prog?.est && prog.since !== undefined ? Math.floor(((await $.clock.now()) - prog.since) / 60_000) : 0
     const slow = !stale && mins >= 3 ? `Running ${mins}m. If nothing changes, a tool may be slow or stuck.` : ''
     // Every step is drawn, so the band grows and shrinks with the list.
-    // The app caps the band at half the window and scrolls what is taller, which pushes the tasks away from the office.
-    // So fit it: when everything will not fit, finished rows fold into the counts, then the furthest pending ones.
-    const maxRows = typeof e.props?.maxRows === 'number' ? e.props.maxRows : 999
-    const OFFICE_ROWS = 8
+    const shown = l.items
 
     const glyph = (s: Status, k: string) =>
       graphic ? (
@@ -1199,22 +1198,9 @@ const registerDoer: Register = (on, options) => {
       )
     }
     const jobList = (await read($, jobs)) ?? []
-    const appTasksAll = mirrored
+    const appTasks = mirrored
     const liveIds = new Set(nowItem && live.length ? live.map(a => a.id) : [])
     const others0 = (await $.agent.list().catch(() => [])).filter(a => ['pending', 'running', 'waiting'].includes(a.status) && !liveIds.has(a.id))
-    const extra = others0.length + jobList.length + (stale ? 1 : 0)
-    const budget = Math.max(4, maxRows - OFFICE_ROWS - 3 - extra)
-    let stepsShown = l.items
-    let appTasks = appTasksAll
-    if (stepsShown.length + appTasks.length > budget) {
-      appTasks = appTasks.filter(t => t.status !== 'completed')
-      if (stepsShown.length + appTasks.length > budget) stepsShown = stepsShown.filter(i => i.status !== 'done')
-      if (stepsShown.length > budget) stepsShown = stepsShown.slice(0, budget)
-      appTasks = appTasks.slice(0, Math.max(0, budget - stepsShown.length))
-    }
-    const hiddenSteps = l.items.length - stepsShown.length
-    const hiddenApp = appTasksAll.length - appTasks.length
-    const shown = stepsShown
     const jobRow = (j: Job, k: string) => {
       const info = [j.kind, oneLine(j.label, 50), mmss(Math.max(0, now0 - j.since))].filter(Boolean).join(' · ')
       return (
@@ -1335,8 +1321,8 @@ const registerDoer: Register = (on, options) => {
         </Box>
         <Box key="rows" flexDirection="column" gap="sm">
           {shown.map((i, n) => row(i, 'r' + n))}
-          {l.items.length > 0 ? note('more', `${done.length} of ${l.items.length} done${hiddenSteps > 0 ? ` · ${hiddenSteps} folded` : ''}`) : null}
-          {appTasksAll.length > 0 ? note('apphead', `Tasks · ${appTasksAll.filter(t => t.status === 'completed').length} of ${appTasksAll.length} done${hiddenApp > 0 ? ` · ${hiddenApp} folded` : ''}`) : null}
+          {l.items.length > 0 ? note('more', `${done.length} of ${l.items.length} done`) : null}
+          {appTasks.length > 0 ? note('apphead', `Tasks · ${appTasks.filter(t => t.status === 'completed').length} of ${appTasks.length} done`) : null}
           {appTasks.map((t, n) => appRow(t, 'a' + n))}
           {others0.map((a, n) => agentRow(a, 'x' + n))}
           {jobList.map((j, n) => jobRow(j, 'j' + n))}

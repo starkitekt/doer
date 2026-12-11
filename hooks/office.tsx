@@ -926,7 +926,6 @@ export async function officeSessionStart($: any, e: any, next: any) {
   } catch {
     // already registered by an earlier session.start
   }
-  void Promise.resolve($.ui.open({ id: PANE, title: 'Agent Office' })).catch(() => {})
   let tick = 0
   poll?.cancel()
   poll = $.clock.every(1500, () => {

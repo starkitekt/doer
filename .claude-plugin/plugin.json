@@ -1,7 +1,7 @@
 {
   "name": "live-checklist",
-  "version": "0.9.40",
-  "description": "A problem-and-fix explainer above the prompt that Claude keeps up to date, with a pixel office of agents above it",
+  "version": "0.9.41",
+  "description": "A problem-and-fix explainer above the prompt that Claude keeps up to date, with every task, helper and background job",
   "author": {
     "name": "starkitekt",
     "url": "https://github.com/starkitekt"
