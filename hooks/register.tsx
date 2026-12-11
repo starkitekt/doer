@@ -161,12 +161,18 @@ const SET_TOOL = 'mcp__live-checklist__set'
 // The header and task text use the app's own 'text' colour, so they match the chat in every theme;
 // grey is for the model column, stats and notes. ring: the active spinner. open: the to-do circles, one solid grey in every theme (1.6:1 on the tray, so it reads without competing with text).
 // 'mid' is for a theme the band cannot tell; its blue is the best balance for both (3.85:1).
-type Palette = { accent: string; deep: string; track: number; tick: string; grey: string; ring: string; open: string; fill: string; ink: string }
+type Palette = { accent: string; deep: string; track: string | number; tick: string; grey: string; ring: string; open: string; fill: string; ink: string }
 const PALETTES: Record<'light' | 'dark' | 'mid', Palette> = {
   light: { accent: '#0E3D7E', deep: '#02112A', track: 0.55, tick: '#FFFFFF', grey: '#45484D', ring: '#45484D', open: '#BEC1C7', fill: '#BEC1C7', ink: '#45484D' },
   dark: { accent: '#9DC8F7', deep: '#3F88E0', track: 0.2, tick: '#1F1E1D', grey: '#BDBDC1', ring: '#BDBDC1', open: '#BEC1C7', fill: '#BEC1C7', ink: '#BDBDC1' },
   mid: { accent: '#2F6FCB', deep: '#124585', track: 0.4, tick: '#FFFFFF', grey: '#6B7079', ring: '#8A9099', open: '#BEC1C7', fill: '#BEC1C7', ink: '#6B7079' },
 }
+// The drawings cannot ask the app which theme it wears, so each carries both palettes and lets the browser pick:
+// colours are CSS variables, and a dark colour scheme swaps them. (Text rows use the app's own theme colours.)
+const KEYS = Object.keys(PALETTES.light) as (keyof Palette)[]
+const VARP = Object.fromEntries(KEYS.map(k => [k, `var(--${k})`])) as unknown as Palette
+const decl = (p: Palette) => KEYS.map(k => `--${k}:${p[k]}`).join(';')
+const SCHEME = `<style>:root{${decl(PALETTES.light)}}@media (prefers-color-scheme:dark){:root{${decl(PALETTES.dark)}}}</style>`
 
 // Rows are the app's own Text, so they take the person's interface font and size (body is 14 px
 // at 100%, on a 20 px line with its baseline at 16). Circles are 0.72 of that: 10.08 px across,
@@ -177,7 +183,7 @@ const LINE = 20
 const BASE = 16
 const D = 10.08
 const svg = (body: string) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${BOX}" height="${LINE}" viewBox="0 0 ${BOX} ${LINE}"><g transform="translate(0 ${BASE - D / 2 - BOX / 2})">${body}</g></svg>`
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${BOX}" height="${LINE}" viewBox="0 0 ${BOX} ${LINE}">${SCHEME}<g transform="translate(0 ${BASE - D / 2 - BOX / 2})">${body}</g></svg>`
 
 // done: blue disc with a tick. active: a blue dot that blinks once a second. pending / wait: a plain filled circle.
 const glyphs = (p: Palette): Record<Status, string> => {
@@ -190,14 +196,14 @@ const glyphs = (p: Palette): Record<Status, string> => {
     wait: clear,
   }
 }
-const GLYPHS = { light: glyphs(PALETTES.light), dark: glyphs(PALETTES.dark), mid: glyphs(PALETTES.mid) }
+const GLYPHS = glyphs(VARP)
 
 // 'in progress' beside the active step, in Geist italic.
 // Text has no font setting, so it is a small SVG: 14 px,
 // on the same baseline as the body text beside it.
 const BUSY_W = 74
 const busy = (color: string) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${BUSY_W}" height="${LINE}" viewBox="0 0 ${BUSY_W} ${LINE}"><style>${GEIST_FACE}</style><text x="0" y="${BASE}" font-family="${GEIST}" font-style="italic" font-size="14" fill="${color}">in progress</text></svg>`
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${BUSY_W}" height="${LINE}" viewBox="0 0 ${BUSY_W} ${LINE}"><style>${GEIST_FACE}</style>${SCHEME}<text x="0" y="${BASE}" font-family="${GEIST}" font-style="italic" font-size="14" fill="${color}">in progress</text></svg>`
 
 // Loaders, after the blinking progress loader reference: a dot that blinks while a step runs, and a rounded
 // bar (10 px tall) whose stripes sweep across its fill. The bar fills to the step's percent; a helper or job
@@ -223,14 +229,14 @@ const track = (p: Palette, x: number, w: number) => `<rect x="${x}" y="${TRACK_Y
 // A running helper or job has no percentage: a blinking dot, then a bar of sweeping stripes.
 const AGENT_BAR_W = 15 + 84
 const agentBar = (p: Palette) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${AGENT_BAR_W}" height="${LINE}" viewBox="0 0 ${AGENT_BAR_W} ${LINE}">` +
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${AGENT_BAR_W}" height="${LINE}" viewBox="0 0 ${AGENT_BAR_W} ${LINE}">${SCHEME}` +
   `<circle cx="5" cy="10" r="4" fill="${p.accent}">${blink}</circle>${track(p, TRACK_X + 15, 84)}${stripes(p, 15, 84, 'ab')}</svg>`
 const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
 const startedAt = new Map<string, number>()
 const bar = (p: Palette, pct: number, est = false) => {
   const w = Math.max(pct > 0 ? TRACK_H : 0, Math.round((TRACK_W * Math.min(100, Math.max(0, pct))) / 100))
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${BAR_W}" height="${LINE}" viewBox="0 0 ${BAR_W} ${LINE}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${BAR_W}" height="${LINE}" viewBox="0 0 ${BAR_W} ${LINE}">${SCHEME}` +
     `<style>${GEIST_FACE}</style>${track(p, TRACK_X, TRACK_W)}${w > 0 ? stripes(p, TRACK_X, w, 'pb') : ''}` +
     `<text x="${TRACK_X + TRACK_W + 8}" y="${BASE - 1}" font-family="${GEIST}" font-size="12" fill="${p.grey}">${est ? '~' : ''}${pct}%</text></svg>`
   )
@@ -1085,16 +1091,9 @@ const registerDoer: Register = (on, options) => {
     const Svg = ui.Svg
     const graphic = e.surface !== 'terminal' && Svg !== undefined
 
-    // Follow the person's theme setting: light-* or dark-*; anything else gets the middle palette.
-    let mode: 'light' | 'dark' | 'mid' = 'mid'
-    try {
-      const theme = String((await $.config.list()).find(r => r.key === 'theme')?.value ?? '')
-      mode = theme.startsWith('light') ? 'light' : theme.startsWith('dark') ? 'dark' : 'mid'
-    } catch {
-      mode = 'mid'
-    }
-    const P = PALETTES[mode]
-    const G = GLYPHS[mode]
+    // Drawings pick light or dark colours themselves (see SCHEME); text rows take the app's own theme colours, so they always read.
+    const P = VARP
+    const G = GLYPHS
     // A row saved without a model (an older copy, or set before any response) shows the session's.
     const m = await read($, meter)
     const sessionModel = m?.model ? shortModel(m.model) : ''
@@ -1157,13 +1156,13 @@ const registerDoer: Register = (on, options) => {
           <Svg key={k} source={G[s]} alt={ALT[s]} width={BOX} height={LINE} />
         )
       ) : (
-        <Text key={k} color={s === 'done' ? P.accent : P.grey}>
+        <Text key={k} color="text">
           {TEXT_MARK[s]}
         </Text>
       )
 
     const note = (k: string, text: string) => (
-      <Text key={k} size="footnote" color={P.grey}>
+      <Text key={k} size="footnote" color="text">
         {text}
       </Text>
     )
@@ -1178,7 +1177,7 @@ const registerDoer: Register = (on, options) => {
       return (
         <Box key={k} flexDirection="row" alignItems="center" gap="sm">
           {graphic ? <Svg key="b" source={agentBar(P)} alt="Helper running" width={AGENT_BAR_W} height={LINE} isInteractive /> : null}
-          <Text key="i" size="footnote" color={P.grey} wrap="truncate-end">
+          <Text key="i" size="footnote" color="text" wrap="truncate-end">
             {graphic ? info : `… ${info}`}
           </Text>
         </Box>
@@ -1193,7 +1192,7 @@ const registerDoer: Register = (on, options) => {
       return (
         <Box key={k} flexDirection="row" alignItems="center" gap="sm">
           {graphic ? <Svg key="b" source={agentBar(P)} alt={`${j.kind} running`} width={AGENT_BAR_W} height={LINE} isInteractive /> : null}
-          <Text key="i" size="footnote" color={P.grey} wrap="truncate-end">
+          <Text key="i" size="footnote" color="text" wrap="truncate-end">
             {graphic ? info : `… ${info}`}
           </Text>
         </Box>
@@ -1206,7 +1205,7 @@ const registerDoer: Register = (on, options) => {
       const why = [explain(i), i === jobItem && slow ? slow : ''].filter(Boolean).join(' · ')
       const line = (
         <Box key="l" flexDirection="row" alignItems="center" gap="sm">
-          <Text key="t" color={isDone ? P.accent : 'text'} weight="regular" wrap="truncate-end">
+          <Text key="t" color="text" weight="regular" wrap="truncate-end">
             {i.text}
           </Text>
           {isNow || i === jobItem || (justDone && i === lastItem) ? (
@@ -1215,11 +1214,11 @@ const registerDoer: Register = (on, options) => {
             ) : graphic ? (
               <Svg key="w" source={busy(P.grey)} alt="in progress" width={BUSY_W} height={LINE} />
             ) : progPct !== undefined && (i === jobItem || (justDone && i === lastItem)) ? (
-              <Text key="w" color={P.grey} tabular>
+              <Text key="w" color="text" tabular>
                 {`${prog?.est && !justDone ? '~' : ''}${justDone ? 100 : progPct}%`}
               </Text>
             ) : (
-              <Text key="w" color={P.grey} italic>
+              <Text key="w" color="text" italic>
                 in progress
               </Text>
             )
@@ -1230,7 +1229,7 @@ const registerDoer: Register = (on, options) => {
       const main = (
         <Box key={k} flexDirection="row" alignItems={why ? 'flex-start' : 'center'} gap="sm">
           <Box key={k + 'm'} width={7} flexShrink={0}>
-            <Text key="m" size="footnote" weight="medium" color={P.grey} wrap="truncate-end">
+            <Text key="m" size="footnote" weight="medium" color="text" wrap="truncate-end">
               {i.model ?? sessionModel}
             </Text>
           </Box>
@@ -1238,13 +1237,13 @@ const registerDoer: Register = (on, options) => {
           <Box key={k + 'b'} flexGrow={1} flexShrink={1} flexDirection="column">
             {line}
             {why ? (
-              <Text key="y" size="footnote" color={P.grey} wrap="truncate-end">
+              <Text key="y" size="footnote" color="text" wrap="truncate-end">
                 {why}
               </Text>
             ) : null}
           </Box>
           {took ? (
-            <Text key={k + 's'} size="footnote" color={P.grey} tabular>
+            <Text key={k + 's'} size="footnote" color="text" tabular>
               {took}
             </Text>
           ) : null}
@@ -1265,7 +1264,7 @@ const registerDoer: Register = (on, options) => {
       <Box key={k} flexDirection="row" alignItems="center" gap="sm">
         <Box key={k + 'm'} width={7} flexShrink={0} />
         {glyph(t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : 'pending', k + 'g')}
-        <Text key={k + 't'} color={t.status === 'completed' ? P.accent : 'text'} wrap="truncate-end">
+        <Text key={k + 't'} color="text" wrap="truncate-end">
           {t.text}
         </Text>
       </Box>
@@ -1281,39 +1280,39 @@ const registerDoer: Register = (on, options) => {
             </Text>
           </Box>
           {routed ? (
-            <Text key="routed" size="footnote" color={P.grey} wrap="truncate-end">
+            <Text key="routed" size="footnote" color="text" wrap="truncate-end">
               {routed}
             </Text>
           ) : null}
           {total ? (
-            <Text key="total" size="footnote" color={P.grey} tabular>
+            <Text key="total" size="footnote" color="text" tabular>
               {total}
             </Text>
           ) : null}
           {pct !== undefined ? (
-            <Text key="ctx" size="footnote" color={pct >= 85 ? 'error' : pct >= 75 ? 'warning' : P.grey} tabular>
+            <Text key="ctx" size="footnote" color={pct >= 85 ? 'error' : pct >= 75 ? 'warning' : 'text'} tabular>
               {`Context ${pct}%`}
             </Text>
           ) : null}
           {g ? (
-            <Text key="git" size="footnote" color={g.tone === 'alert' ? 'error' : g.tone === 'ok' ? P.accent : P.grey} wrap="truncate-end">
+            <Text key="git" size="footnote" color={g.tone === 'alert' ? 'error' : 'text'} wrap="truncate-end">
               {g.label}
             </Text>
           ) : null}
           {s && g && g.label !== 'No repo' && (!s.repo || (!!g.remote && repoKey(g.remote) === repoKey(s.repo))) ? (
-            <Text key="sync" size="footnote" color={s.lastFailed ? 'error' : P.grey} tabular>
+            <Text key="sync" size="footnote" color={s.lastFailed ? 'error' : 'text'} tabular>
               {`${s.pushed} pushed · ${s.failed} failed`}
             </Text>
           ) : null}
         </Box>
         <Box key="rows" flexDirection="column" gap="sm">
-          {shown.map((i, n) => row(i, 'r' + n))}
-          {l.items.length > 0 ? (
+          {l.items.length > 1 ? (
             <Box key="overall" flexDirection="row" alignItems="center" gap="sm">
               {graphic ? <Svg key="ob" source={bar(P, Math.round((done.length / l.items.length) * 100))} alt={`${done.length} of ${l.items.length} steps done`} width={BAR_W} height={LINE} isInteractive /> : null}
               {note('more', `${done.length} of ${l.items.length} done`)}
             </Box>
           ) : null}
+          {shown.map((i, n) => row(i, 'r' + n))}
           {appTasks.length > 0 ? note('apphead', `Tasks · ${appTasks.filter(t => t.status === 'completed').length} of ${appTasks.length} done`) : null}
           {appTasks.map((t, n) => appRow(t, 'a' + n))}
           {others0.map((a, n) => agentRow(a, 'x' + n))}

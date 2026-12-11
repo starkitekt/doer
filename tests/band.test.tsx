@@ -16,7 +16,6 @@ const PLAN = 'mcp__ccd_turn__update_plan'
 const WRAP = 'mcp__ccd_turn__wrap_up'
 const PLUGIN = 'live-checklist'
 const PROPS = { hasSurvey: false, isWorking: true, maxRows: 20, bodyColumns: 80, scroll: { offset: 0, bodyRows: 20 } } as any
-const GREEN = { light: '#0E3D7E', dark: '#9DC8F7', mid: '#2F6FCB' }
 const MIN = 60_000
 const IMG = 'mcp__figma-remote__generate_image'
 const POLL = 'mcp__figma-remote__weave_get_model_run_output'
@@ -314,7 +313,7 @@ test('the context gauge colour matches the number it shows', async ($, on) => {
     const d = await draw()
     expect(d.all).toContain(label)
     const c = d.color(label)
-    if (tone === 'grey') expect(String(c)).toStartWith('#')
+    if (tone === 'grey') expect(c).toBe('text')
     else expect(c).toBe(tone)
   }
 })
@@ -352,7 +351,7 @@ const GIT_CASES: { name: string; run: (argv: readonly string[]) => Proc; label: 
   { name: 'changed', run: gitWorld(porcelain(head(['1 .M N... a', '2 R. N... b', '? c', '! ignored']))), label: 'main · 3 changed' },
   { name: 'no remote', run: gitWorld(porcelain(head([], false)), 'throw', { exitCode: 0, stdout: '' }), label: 'main · no remote' },
   { name: 'fresh repo, no commits', run: gitWorld(porcelain(['# branch.oid (initial)', '# branch.head main']), 'throw', { exitCode: 0, stdout: '' }), label: 'main · no remote' },
-  { name: 'local branch of a repo with a remote', run: gitWorld(porcelain(head([], false))), label: 'main · clean', tone: GREEN.light },
+  { name: 'local branch of a repo with a remote', run: gitWorld(porcelain(head([], false))), label: 'main · clean', tone: 'text' },
   { name: 'detached', run: gitWorld(porcelain([`# branch.oid ${SHA}`, '# branch.head (detached)'])), label: 'aaaaaaa · clean' },
   { name: 'CRLF output', run: gitWorld({ exitCode: 0, stdout: head(['1 .M N... a']).join('\r\n') + '\r\n' }), label: 'main · 1 changed' },
   { name: 'checks failing', run: gitWorld(porcelain(head()), { exitCode: 0, stdout: '[{"status":"completed","conclusion":"success"},{"status":"completed","conclusion":"failure"}]' }), label: 'main · Checks failing', tone: 'error' },
@@ -590,22 +589,6 @@ test('a failing agent list still draws the band', async ($, on) => {
 
 // ---- Theme and surfaces ---------------------------------------------------------------------
 
-test('the palette follows the theme, and a broken config gets the middle one', async ($, on) => {
-  const cases: [World, string][] = [
-    [{ theme: 'dark-daltonized' }, GREEN.dark],
-    [{ theme: 'light-ansi' }, GREEN.light],
-    [{ theme: { odd: 1 } }, GREEN.mid],
-    [{ theme: 'auto' }, GREEN.mid],
-    [{ configThrows: true }, GREEN.mid],
-  ]
-  const world: World = {}
-  const { set, draw } = await boot($, on, world)
-  await set({ title: 'T', items: [step('finished', 'done')] })
-  for (const [w, green] of cases) {
-    Object.assign(world, { theme: undefined, configThrows: false }, w)
-    expect((await draw()).color('finished')).toBe(green)
-  }
-})
 
 test('every surface draws the band; the terminal uses text marks', async ($, on) => {
   const { set, draw } = await boot($, on)
@@ -1182,4 +1165,17 @@ test('self-update does nothing when it is switched off', { options: { autoUpdate
 
 test('self-update runs on its own, once, with no prompt', async ($, on) => {
   expect(await updateRuns($, on)).toEqual(['plugin update live-checklist@doer'])
+})
+
+test('rows take the app theme colours, and drawings carry both palettes', async ($, on) => {
+  const { set, draw } = await boot($, on)
+  await set({ title: 'T', items: [step('finished', 'done'), step('running', 'active')] })
+  const d = await draw()
+  expect(d.color('finished')).toBe('text')
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...PROPS } })
+  const svgs = await ui.findAll({ type: 'Svg' } as any)
+  const src = svgs.map(s => String(s.props.source)).join('')
+  expect(src).toContain('prefers-color-scheme:dark')
+  expect(src).toContain('var(--accent)')
+  await ui.unmount()
 })
