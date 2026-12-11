@@ -161,11 +161,11 @@ const SET_TOOL = 'mcp__live-checklist__set'
 // The header and task text use the app's own 'text' colour, so they match the chat in every theme;
 // grey is for the model column, stats and notes. ring: the active spinner. open: the to-do circles, one solid grey in every theme (1.6:1 on the tray, so it reads without competing with text).
 // 'mid' is for a theme the band cannot tell; its blue is the best balance for both (3.85:1).
-type Palette = { accent: string; deep: string; tick: string; grey: string; ring: string; open: string; fill: string; ink: string }
+type Palette = { accent: string; deep: string; track: number; tick: string; grey: string; ring: string; open: string; fill: string; ink: string }
 const PALETTES: Record<'light' | 'dark' | 'mid', Palette> = {
-  light: { accent: '#1757AC', deep: '#0E3D7E', tick: '#FFFFFF', grey: '#62656B', ring: '#5F6672', open: '#BEC1C7', fill: '#BEC1C7', ink: '#62656B' },
-  dark: { accent: '#6AABF1', deep: '#338CED', tick: '#1F1E1D', grey: '#9F9FA3', ring: '#80808A', open: '#BEC1C7', fill: '#BEC1C7', ink: '#9F9FA3' },
-  mid: { accent: '#2370CD', deep: '#1757AC', tick: '#FFFFFF', grey: '#8A9099', ring: '#8A9099', open: '#BEC1C7', fill: '#BEC1C7', ink: '#8A9099' },
+  light: { accent: '#1757AC', deep: '#0A2C66', track: 0.55, tick: '#FFFFFF', grey: '#62656B', ring: '#5F6672', open: '#BEC1C7', fill: '#BEC1C7', ink: '#62656B' },
+  dark: { accent: '#6AABF1', deep: '#2570CC', track: 0.2, tick: '#1F1E1D', grey: '#9F9FA3', ring: '#80808A', open: '#BEC1C7', fill: '#BEC1C7', ink: '#9F9FA3' },
+  mid: { accent: '#2370CD', deep: '#0F4A96', track: 0.4, tick: '#FFFFFF', grey: '#8A9099', ring: '#8A9099', open: '#BEC1C7', fill: '#BEC1C7', ink: '#8A9099' },
 }
 
 // Rows are the app's own Text, so they take the person's interface font and size (body is 14 px
@@ -219,7 +219,7 @@ const stripes = (p: Palette, x: number, w: number, id: string) => {
     `<g transform="translate(${x} 0)"><g>${bands}<animateTransform attributeName="transform" type="translate" from="0 0" to="20 0" dur="0.8s" repeatCount="indefinite"/></g></g></g>`
   )
 }
-const track = (p: Palette, x: number, w: number) => `<rect x="${x}" y="${TRACK_Y}" width="${w}" height="${TRACK_H}" rx="${TRACK_H / 2}" fill="${p.fill}" fill-opacity="0.55"/>`
+const track = (p: Palette, x: number, w: number) => `<rect x="${x}" y="${TRACK_Y}" width="${w}" height="${TRACK_H}" rx="${TRACK_H / 2}" fill="${p.fill}" fill-opacity="${p.track}"/>`
 // A running helper or job has no percentage: a blinking dot, then a bar of sweeping stripes.
 const AGENT_BAR_W = 15 + 84
 const agentBar = (p: Palette) =>
