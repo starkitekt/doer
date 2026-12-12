@@ -168,13 +168,13 @@ test('an empty, blank or non-text title reads Tasks; a number is kept', async ($
 test('an unknown status counts as not started', async ($, on) => {
   const { set } = await boot($, on)
   const r = await set({ title: 'T', items: [step('a', 'DONE'), step('b', 'finished'), { text: 'c', status: 7 }, step('d', 'done')] })
-  expect(r).toBe('Checklist shown: 1/4 done.')
+  expect(r).toStartWith('Checklist shown: 1/4 done.')
 })
 
 test('a thousand steps: the band fits the rows it is given, finished ones fold into the count', async ($, on) => {
   const { set, draw } = await boot($, on)
   const items = [...Array.from({ length: 500 }, (_, n) => step(`done ${n}`, 'done')), ...Array.from({ length: 500 }, (_, n) => step(`todo ${n}`, 'pending'))]
-  expect(await set({ title: 'Big', items })).toBe('Checklist shown: 500/1000 done.')
+  expect(await set({ title: 'Big', items })).toStartWith('Checklist shown: 500/1000 done.')
   const { all } = await draw()
   expect(all.some(t => t.startsWith('500 of 1000 done'))).toBe(true)
   const rows = all.filter(t => /^(done|todo) \d+$/.test(t))
@@ -728,7 +728,7 @@ test('only a prompt that can draw the band is told what it is for, once', async 
   const compose = async (tools: string[]) =>
     ((await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['desktop'], tools, outputStyle: null, traits: [] } as any)) as any).sections as { id: string; text: string }[]
   const ids = async (tools: string[]) => (await compose(tools)).map(s => s.id)
-  expect(await ids([SET, PLAN])).toEqual(['intro', 'live-checklist:explainer'])
+  expect(await ids([SET, PLAN])).toEqual(['intro', 'live-checklist:explainer', 'live-checklist:orchestration'])
   expect(await ids([PLAN])).toEqual(['intro'])
   expect(await ids(['Bash'])).toEqual(['intro'])
   const text = (await compose([SET]))[1]?.text ?? ''
@@ -1258,4 +1258,83 @@ test('motion: a falling band draws every row at once and holds the space with a 
   for (let k = 0; k < 40; k += 1) await clock.advance(50)
   expect(await spacers()).toBe(0)
   await ui.unmount()
+})
+
+// ---- Orchestration: steps split into parts, owners, and helpers tied to the part they serve. ----
+const teamLine = (all: string[]) => all.find(t => t.startsWith('Team ·'))
+
+test('orchestration: a step shows its parts with their owners, and a team line counts them', async ($, on) => {
+  const { set, draw } = await boot($, on)
+  await set({
+    title: 'Ship it',
+    items: [
+      { text: 'Pages are slow', fix: 'Cut the weight', status: 'active', owner: 'lead', parts: [{ text: 'Audit the images', owner: 'Explore' }, { text: 'Trim the scripts', owner: 'general-purpose' }, { text: 'Merge and check', owner: 'lead' }] },
+      { text: 'Docs are stale', fix: 'Refresh them', status: 'pending' },
+    ],
+  })
+  const d = await draw()
+  expect(d.all).toContain('Audit the images')
+  expect(d.all).toContain('Trim the scripts')
+  expect(d.all).toContain('Explore')
+  expect(teamLine(d.all)).toBe('Team · 3 owners · 0 of 3 parts done')
+  expect(d.all).not.toContain('Not split into parts yet')
+})
+
+test('orchestration: several open steps with no owners are flagged, in the band and in the reply to set', async ($, on) => {
+  const { set, draw } = await boot($, on)
+  const said = await set({ title: 'Big job', items: [step('a', 'active', { fix: 'fa' }), step('b', 'pending', { fix: 'fb' }), step('c', 'pending', { fix: 'fc' })] })
+  expect(said).toContain('Not split yet')
+  expect((await draw()).all).toContain('Not split into parts yet')
+  const fixed = await set({ title: 'Big job', items: [step('a', 'active', { fix: 'fa', owner: 'lead' }), step('b', 'pending', { fix: 'fb', owner: 'Explore' }), step('c', 'pending', { fix: 'fc' })] })
+  expect(fixed).not.toContain('Not split yet')
+  expect((await draw()).all).not.toContain('Not split into parts yet')
+})
+
+test('orchestration: a helper is tied to the listed part that fits it, and finishes it', async ($, on) => {
+  const w = orchestra($, on)
+  on('turn.complete', () => ({ text: 'ok' }) as any)
+  const { set, draw } = await boot($, on, { seen: w.seen })
+  await set({ title: 'Audit', items: [{ text: 'Auth is unchecked', fix: 'Review it', status: 'active', parts: [{ text: 'Audit the auth code', owner: 'Explore' }, { text: 'Write the summary', owner: 'lead' }] }] })
+  await $.prompt.submit({ text: 'audit it' })
+  await spawnOf($, 'audit the auth code', 'Explore')
+  const mid = await draw()
+  expect(teamLine(mid.all)).toBe('Team · 2 owners · 0 of 2 parts done')
+  expect(mid.all.filter(t => t === 'Audit the auth code')).toHaveLength(1)
+  await $.turn.complete({ ...END, agentId: 'a1' })
+  const end = await draw()
+  expect(teamLine(end.all)).toBe('Team · 2 owners · 1 of 2 parts done')
+})
+
+test('orchestration: a helper that matches no part gets one of its own, under the running step', async ($, on) => {
+  const w = orchestra($, on)
+  const { set, draw } = await boot($, on, { seen: w.seen })
+  await set({ title: 'Work', items: [step('Step one', 'active', { fix: 'f1' }), step('Step two', 'pending', { fix: 'f2' })] })
+  await $.prompt.submit({ text: 'go' })
+  await spawnOf($, 'sketch the layout options', 'Plan')
+  const d = await draw()
+  expect(d.all).toContain('sketch the layout options')
+  expect(d.all).toContain('Plan')
+  expect(teamLine(d.all)).toBe('Team · 1 owner · 0 of 1 parts done')
+})
+
+test('orchestration: an update that leaves out a running helper keeps its part', async ($, on) => {
+  const w = orchestra($, on)
+  const { set, draw } = await boot($, on, { seen: w.seen })
+  await set({ title: 'Work', items: [step('Step one', 'active', { fix: 'f1' })] })
+  await $.prompt.submit({ text: 'go' })
+  await spawnOf($, 'check the build output', 'Explore')
+  await set({ title: 'Work', items: [step('Step one', 'active', { fix: 'f1', parts: [{ text: 'Plan it', owner: 'lead' }] })] })
+  const d = await draw()
+  expect(d.all).toContain('check the build output')
+  expect(d.all).toContain('Plan it')
+})
+
+test('orchestration: the standing rule is told to every prompt that can draw the band', async ($, on) => {
+  on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'hi', scope: 'shared' }] }) as any)
+  await boot($, on)
+  const r: any = await $.prompt.compose({ model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['desktop'], tools: [SET, PLAN], outputStyle: null, traits: [] } as any)
+  const rule = (r.sections ?? r).find((x: any) => x.id === 'live-checklist:orchestration')
+  expect(rule?.text).toContain('split it')
+  expect(rule?.text).toContain('same message')
+  expect(rule?.text).toContain('owner')
 })

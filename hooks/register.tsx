@@ -7,7 +7,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { officeSessionStart, officeCommand, officePrompt, officeToolCall, officeTurn, officePane } from './office'
 import { GEIST, GEIST_FACE } from './geist'
 
-import type { AppTask, AgentModels, Entry, Git, Item, Job, List, Meter, Progress, Spawn, Status, Sync, Tier } from '../types'
+import type { AppTask, AgentModels, Entry, Git, Item, Job, List, Meter, Part, Progress, Spawn, Status, Sync, Tier } from '../types'
 
 const list = atom({ plugin: 'live-checklist', key: 'list' } as const, null)
 const appPlan = atom({ plugin: 'live-checklist', key: 'appPlan' } as const, null as AppTask[] | null)
@@ -146,6 +146,7 @@ const DESCRIPTION = [
   WORDING,
   'title: the overall problem in 3-6 plain words. status: done, active (being worked on now), pending, or wait (waiting on the person).',
   'model: which model runs the step (Opus, Sonnet, Haiku); left out, the session model. Tokens and time are measured for you.',
+  'owner and parts: who runs a step (lead, or a helper type) and the independent parts it is split into, each with its owner; helpers you start are tied to these parts on their own.',
   'Send an empty items list to clear it.',
 ].join(' ')
 
@@ -154,6 +155,23 @@ const PROMPT_SECTION = {
   text: `# Problem and fix explainer\nThe live-checklist set tool draws a band above the prompt that explains the work to the person. ${WORDING}`,
   scope: 'session',
 } as const
+const ORCHESTRATION = [
+  'Before you start any request with two or more parts, split it.',
+  '1) Name the parts that do not wait on each other’s results.',
+  '2) Give each an owner. You, the lead, keep design, judgement and the final merge; hand the rest to helpers with the Agent tool, on the cheapest tier that can do it (low: mechanical and fully specified; mid: reading code with light judgement; high: design and root causes).',
+  '3) Start every independent helper in the same message, not one by one.',
+  '4) Record the split in the live-checklist set call: each step’s owner, and its parts with their owners. Helpers you start are tied to these parts on their own, and the band shows each one’s progress under its task.',
+  '5) When helpers report, check each result against what the person asked, merge them, and mark the parts done.',
+  'A request with a single part you do yourself needs no helpers: name the lead as its owner.',
+].join(' ')
+const ORCH_SECTION = {
+  id: 'live-checklist:orchestration',
+  text: `# Orchestration (required)
+${ORCHESTRATION}`,
+  scope: 'session',
+} as const
+// What the set call says back when a list of several open steps has no owners or parts yet.
+const UNSPLIT_NUDGE = ' Not split yet: name each step’s owner (lead or a helper) and its parts, start the independent helpers in one message, then send the list again.'
 const SET_TOOL = 'mcp__live-checklist__set'
 
 // Colours per theme. Text and blue sit as light as they can while still at least 5:1:
@@ -428,6 +446,79 @@ async function refreshProgress($: EngineInterface) {
   await update($, progress, () => p)
 }
 
+// ---- Orchestration: a step is split into parts, each owned by the lead or a helper, and the helpers that actually run are tied to them. ----
+const OWNER_LEAD = 'lead'
+const PART_MAX = 8
+// The parts a set call sent for a step, cleaned; the step's earlier parts lend each one its helper link, clock and numbers.
+const parseParts = (raw: unknown, was: Part[] | undefined): Part[] => {
+  const asked = Array.isArray(raw)
+    ? raw
+        .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object')
+        .map((p): Part => {
+          const text = oneLine(p.text, 80)
+          const owner = oneLine(p.owner, 24) || undefined
+          const status: Status = (STATUSES as unknown[]).includes(p.status) ? (p.status as Status) : 'pending'
+          const old = (was ?? []).find(w => w.text === text)
+          const part: Part = { text, status: old?.agentId && old.status === 'done' && status !== 'done' ? old.status : status }
+          if (owner ?? old?.owner) part.owner = owner ?? old?.owner
+          if (old?.agentId) part.agentId = old.agentId
+          if (old?.outcome) part.outcome = old.outcome
+          if (old?.startedAt !== undefined) part.startedAt = old.startedAt
+          if (old?.tokens !== undefined) part.tokens = old.tokens
+          if (old?.ms !== undefined) part.ms = old.ms
+          return part
+        })
+        .filter(p => p.text)
+    : []
+  // A part the mod made for a helper (one the model never listed) is kept, so a later update never drops a running helper.
+  const kept = (was ?? []).filter(w => w.agentId && !asked.some(a => a.text === w.text || a.agentId === w.agentId))
+  return [...asked, ...kept].slice(0, PART_MAX)
+}
+const wordSet = (s: string) => new Set(s.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3))
+const overlap = (a: string, b: string) => {
+  const wa = wordSet(a)
+  let n = 0
+  for (const w of wordSet(b)) if (wa.has(w)) n += 1
+  return n
+}
+// A helper just started: tie it to the part of the step in progress that fits it (the same helper type as the owner, or words in
+// common), else add a part for it, so every helper that runs shows under the task it serves.
+async function linkPart($: EngineInterface, description: string, agentId: string, kind: string) {
+  const now = await $.clock.now()
+  await update($, list, l => {
+    if (!l || !l.items.length) return l
+    const at = l.items.findIndex(i => i.status === 'active')
+    const k = at >= 0 ? at : Math.max(0, l.items.findIndex(i => i.status !== 'done'))
+    const step = l.items[k] as Item
+    const parts = [...(step.parts ?? [])]
+    const score = (p: Part) => (p.agentId ? -1 : (kind && p.owner?.toLowerCase() === kind.toLowerCase() ? 1 : 0) + overlap(p.text, description) * 2)
+    let best = -1
+    let top = 0
+    parts.forEach((p, i) => {
+      const s = score(p)
+      if (s > top) {
+        top = s
+        best = i
+      }
+    })
+    const part: Part = { text: oneLine(description, 80) || 'Helper', status: 'active', owner: kind && kind !== 'general-purpose' ? kind : 'helper', agentId, startedAt: now }
+    if (best >= 0) parts[best] = { ...(parts[best] as Part), status: 'active', agentId, startedAt: now, owner: (parts[best] as Part).owner ?? part.owner }
+    else parts.push(part)
+    const items = l.items.map((i, n) => (n === k ? { ...i, parts: parts.slice(0, PART_MAX) } : i))
+    return { ...l, items }
+  })
+}
+// A helper ended: its part is done (or failed), with the helper's own tokens and time.
+async function endPart($: EngineInterface, agentId: string, ok: boolean, tokens: number, ms: number) {
+  await update($, list, l => {
+    if (!l || !l.items.some(i => i.parts?.some(p => p.agentId === agentId))) return l
+    return {
+      ...l,
+      items: l.items.map(i => (i.parts?.some(p => p.agentId === agentId) ? { ...i, parts: i.parts.map(p => (p.agentId === agentId ? { ...p, status: 'done' as Status, outcome: ok ? ('ok' as const) : ('failed' as const), tokens, ms } : p)) } : i)),
+    }
+  })
+}
+
 // Build and store the band's list from a set call. Each step keeps its model, fix and
 // timing from the last update where it is the same step. Returns the list, or null when it is empty.
 async function applyList($: EngineInterface, rawTitle: unknown, raw: unknown[], source: List['source']): Promise<List | null> {
@@ -438,7 +529,7 @@ async function applyList($: EngineInterface, rawTitle: unknown, raw: unknown[], 
   const title = oneLine(rawTitle, 120) || 'Tasks'
   // Steps with no usable text are dropped, so a bad payload never draws a blank row.
   const clean = raw
-    .filter((i): i is { text: unknown; status: unknown; model?: unknown; fix?: unknown } => typeof i === 'object' && i !== null)
+    .filter((i): i is { text: unknown; status: unknown; model?: unknown; fix?: unknown; owner?: unknown; parts?: unknown } => typeof i === 'object' && i !== null)
     .map(i => ({ ...i, text: oneLine(i.text, 200) }))
     .filter(i => i.text)
   const texts = new Set(clean.map(i => i.text))
@@ -463,6 +554,10 @@ async function applyList($: EngineInterface, rawTitle: unknown, raw: unknown[], 
       const item: Item = { text, status, model: asked ?? was?.model ?? (m.model ? shortModel(m.model) : undefined) }
       const fix = oneLine(i.fix, 160) || (was?.text === text ? was.fix : undefined)
       if (fix) item.fix = fix
+      const owner = oneLine(i.owner, 24) || (was?.text === text ? was.owner : undefined)
+      if (owner) item.owner = owner
+      const parts = parseParts(i.parts, was?.text === text ? was.parts : undefined)
+      if (parts.length) item.parts = parts
       if (was?.startedAt !== undefined) {
         item.startedAt = was.startedAt
         item.startTok = was.startTok
@@ -706,7 +801,9 @@ async function retry($: EngineInterface, agentId: string, e: { reason: string; a
 async function agentEnded($: EngineInterface, agentId: string, e: { reason: string; answer: string; durationMs: number }) {
   const outcome = outcomeOf(e)
   const patch: Partial<Spawn> = { outcome, ms: Math.max(0, e.durationMs), tokens: agentTok.get(agentId) ?? 0 }
+  const tokensOf = agentTok.get(agentId) ?? 0
   agentTok.delete(agentId)
+  await endPart($, agentId, outcome === 'ok', tokensOf, Math.max(0, e.durationMs)).catch(() => undefined)
   const known = ((await read($, run))?.spawns ?? []).some(s => s.agentId === agentId)
   if (known) return settle($, agentId, patch)
   // Not in the running prompt: either its spawn call has not returned yet, or the prompt is over.
@@ -941,6 +1038,20 @@ const registerDoer: Register = (on, options) => {
                 fix: { type: 'string', description: "How it gets solved, one plain sentence under 16 words, no jargon (e.g. 'Tick a step off the moment its work ends')." },
                 status: { type: 'string', enum: STATUSES },
                 model: { type: 'string', description: 'Opus, Sonnet or Haiku: the model that runs this step.' },
+                owner: { type: 'string', description: "Who runs the step: 'lead', or the helper type that takes it (e.g. 'Explore', 'general-purpose')." },
+                parts: {
+                  type: 'array',
+                  description: 'The step split into parts that do not wait on each other, each with its owner. Helpers you start are tied to these on their own.',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      text: { type: 'string', description: 'The part, in a few plain words.' },
+                      owner: { type: 'string', description: "'lead', or the helper type or name that takes it." },
+                      status: { type: 'string', enum: STATUSES },
+                    },
+                    required: ['text'],
+                  },
+                },
               },
               required: ['text', 'fix', 'status'],
             },
@@ -957,8 +1068,9 @@ const registerDoer: Register = (on, options) => {
   // Wherever Claude can draw the band, tell it what the band is for.
   on('prompt.compose', async ($, e, next) => {
     const r = await next(e)
-    if (!e.tools.includes(SET_TOOL) || r.sections.some(s => s.id === PROMPT_SECTION.id)) return r
-    return { ...r, sections: [...r.sections, PROMPT_SECTION] }
+    if (!e.tools.includes(SET_TOOL)) return r
+    const add = [PROMPT_SECTION, ORCH_SECTION].filter(x => !r.sections.some(s => s.id === x.id))
+    return add.length ? { ...r, sections: [...r.sections, ...add] } : r
   })
 
   // Note the model each subagent starts on, so an active step with no fix can show what its agent is on.
@@ -998,6 +1110,7 @@ const registerDoer: Register = (on, options) => {
         startedAt.set(id, await $.clock.now())
         trimMap(startedAt)
         await attach($, oneLine(e.description, 80), id)
+        await linkPart($, oneLine(e.description, 80), id, e.subagentType ?? '')
       }
     } catch {
       // Bookkeeping only: a failure here never touches the spawn.
@@ -1064,7 +1177,9 @@ const registerDoer: Register = (on, options) => {
       const input = e as unknown as { title?: unknown; items?: unknown }
       const next = await applyList($, input.title, Array.isArray(input.items) ? input.items : [], 'set')
       const done = next ? next.items.filter(i => i.status === 'done').length : 0
-      return { result: next ? `Checklist shown: ${done}/${next.items.length} done.` : 'Checklist cleared.' }
+      const open = next ? next.items.filter(i => i.status !== 'done').length : 0
+      const split = !!next && next.items.some(i => i.owner || i.parts?.length)
+      return { result: next ? `Checklist shown: ${done}/${next.items.length} done.${open >= 2 && !split ? UNSPLIT_NUDGE : ''}` : 'Checklist cleared.' }
     } catch {
       return { result: 'Checklist could not be updated.' }
     }
@@ -1239,6 +1354,34 @@ const registerDoer: Register = (on, options) => {
         </Box>
       )
     }
+    // Orchestration: the parts of each step, with who owns them. Tight bands show only the running step's parts.
+    const partAgents = new Set(l.items.flatMap(i => (i.parts ?? []).flatMap(p => (p.agentId ? [p.agentId] : []))))
+    const partsShown = (i: Item): Part[] => (lvl >= 1 && i.status !== 'active' ? [] : i.parts ?? [])
+    const partRow = (p: Part, k: string) => (
+      <Box key={k} flexDirection="row" alignItems="center" gap="sm">
+        {glyph(p.status === 'done' ? 'done' : p.status === 'active' ? 'active' : 'pending', k + 'g')}
+        <Box key={k + 'o'} width={12} flexShrink={0}>
+          <Text key="o" size="footnote" weight="medium" color="text" wrap="truncate-end">
+            {p.owner ?? OWNER_LEAD}
+          </Text>
+        </Box>
+        <Box key={k + 't'} flexGrow={1} flexShrink={1}>
+          <Text key="t" size="footnote" color="text" wrap="truncate-end">
+            {p.text}
+          </Text>
+        </Box>
+        {p.outcome === 'failed' ? (
+          <Text key="f" size="footnote" color="error">
+            failed
+          </Text>
+        ) : null}
+        {p.tokens !== undefined && p.ms !== undefined ? (
+          <Text key="s" size="footnote" color="text" tabular>
+            {`${fmtTok(p.tokens)} T / ${fmtTime(p.ms)}`}
+          </Text>
+        ) : null}
+      </Box>
+    )
     const whyOf = (i: Item) => (lvl >= 1 && !(i.status === 'active' || isCur(i)) ? '' : [explain(i), i === jobItem && slow ? slow : ''].filter(Boolean).join(' · '))
     const row = (i: Item, k: string) => {
       const isDone = i.status === 'done'
@@ -1291,12 +1434,15 @@ const registerDoer: Register = (on, options) => {
           ) : null}
         </Box>
       )
-      if (i !== nowItem || live.length === 0) return main
+      const myParts = partsShown(i)
+      const myLive = i === nowItem ? live.filter(a => !partAgents.has(a.id)) : []
+      if (myParts.length === 0 && myLive.length === 0) return main
       return (
         <Box key={k + 'w'} flexDirection="column" gap="xs">
           {main}
           <Box key={k + 'a'} flexDirection="column" gap="xs" paddingLeft="lg">
-            {live.map((a, n) => agentRow(a, k + 'a' + n))}
+            {myParts.map((p, n) => partRow(p, k + 'p' + n))}
+            {myLive.map((a, n) => agentRow(a, k + 'a' + n))}
           </Box>
         </Box>
       )
@@ -1323,7 +1469,8 @@ const registerDoer: Register = (on, options) => {
       const st = level >= 2 ? openSteps : l.items
       const ap = level >= 2 ? openApp : appTasks
       const fixes = st.filter(i => (level >= 1 ? i.status === 'active' : true) && !!explain(i)).length
-      const rows = 2 + (l.items.length > 1 ? (level >= 1 ? 1 : 2) : 0) + st.length + fixes + (appTasks.length ? 1 + ap.length : 0) + others0.length + jobList.length + (stale ? 1 : 0)
+      const partRows = (level >= 1 ? l.items.filter(i => i.status === 'active') : st).reduce((n, i) => n + (i.parts?.length ?? 0), 0)
+      const rows = partRows + 2 + (l.items.length > 1 ? (level >= 1 ? 1 : 2) : 0) + st.length + fixes + (appTasks.length ? 1 + ap.length : 0) + others0.length + jobList.length + (stale ? 1 : 0)
       return rows * 1.15 + 1 <= maxRows
     }
     while (lvl < 3 && !fits(lvl)) lvl += 1
@@ -1344,8 +1491,17 @@ const registerDoer: Register = (on, options) => {
         ),
       })
     }
+    // The split at a glance: who owns what and how far the parts have got; or a flag that nothing is split yet.
+    const allParts = l.items.flatMap(i => i.parts ?? [])
+    const owners = new Set([...allParts.map(p => p.owner ?? OWNER_LEAD), ...l.items.flatMap(i => (i.owner ? [i.owner] : []))])
+    if (allParts.length > 0) {
+      const doneParts = allParts.filter(p => p.status === 'done').length
+      units.push({ key: 'team', px: 28, el: note('team', `Team · ${owners.size} owner${owners.size === 1 ? '' : 's'} · ${doneParts} of ${allParts.length} parts done`) })
+    } else if (l.source === 'set' && l.items.filter(i => i.status !== 'done').length >= 2 && owners.size === 0) {
+      units.push({ key: 'unsplit', px: 28, el: note('unsplit', 'Not split into parts yet') })
+    }
     ;(lvl >= 2 ? openSteps : l.items).slice(0, lvl >= 3 ? Math.max(1, maxRows - 6) : undefined).forEach((i, n) => {
-      const liveHere = i === nowItem && live.length > 0 ? live.length * 24 : 0
+      const liveHere = (i === nowItem ? live.filter(a => !partAgents.has(a.id)).length * 24 : 0) + partsShown(i).length * 28
       units.push({ key: 'r' + n, px: 36 + (whyOf(i) ? 20 : 0) + liveHere, el: row(i, 'r' + n) })
     })
     if (appTasks.length > 0) units.push({ key: 'apphead', px: 28, el: note('apphead', `Tasks · ${appTasks.filter(t => t.status === 'completed').length} of ${appTasks.length} done`) })

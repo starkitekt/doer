@@ -2,6 +2,9 @@
 // Copyright (c) 2026 starkitekt. Doer: live-checklist mod, https://github.com/starkitekt/doer
 // Keep this notice in all copies and derived works (MIT License, see LICENSE).
 
+// One part of a step, handed to an owner: the lead itself or a helper. agentId links a part to the helper that runs it;
+// outcome is how that helper ended. tokens / ms are its own, set when it ends.
+export type Part = { text: string; status: Status; owner?: string; agentId?: string; outcome?: "ok" | "failed"; startedAt?: number; tokens?: number; ms?: number }
 export type Status = 'done' | 'active' | 'pending' | 'wait'
 // model: who runs the step. startedAt / startTok: clock and token meter when it started.
 // tokens / ms: what it took, set once it is done.
@@ -15,6 +18,9 @@ export type Item = {
   ms?: number
   // How the problem in text gets solved, in plain words, shown under the step.
   fix?: string
+  // Who runs the step (the lead, or a helper), and the parts it is split into.
+  owner?: string
+  parts?: Part[]
 }
 // at / tokAt: clock and token meter at the last update, the start for a step done without being active.
 // source: what drew it; only the mod's own set tool does.

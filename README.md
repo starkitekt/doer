@@ -113,6 +113,10 @@ The band does not wait for `set`: every prompt draws it at once (a title from th
 
 > For every multi-step task, explain each problem and its fix with the live-checklist tool, and update it at each step.
 
+## Orchestration
+
+Every request with two or more parts is split: the lead keeps design, judgement and the merge, and hands the rest to helpers on the cheapest tier that can do it. The standing rule is told to every chat that can draw the band, and the checklist tool takes an `owner` and `parts` per step. Each helper you start is tied to the part it serves (or gets one of its own) under the running step, with its owner, tokens and time, and a team line counts the parts done. A list of several open steps with no owners is flagged, in the band and in the reply to the tool.
+
 ## Motion
 
 The band eases like a spring: it grows as rows ease in and shrinks through a settling space, instead of jumping. Turn it off in the mod settings (`motion`) to make it snap.
