@@ -1,6 +1,6 @@
 {
   "name": "live-checklist",
-  "version": "0.9.53",
+  "version": "0.9.54",
   "description": "A problem-and-fix explainer above the prompt that Claude keeps up to date, with the work split across helpers and every part tracked",
   "author": {
     "name": "starkitekt",

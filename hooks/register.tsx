@@ -146,7 +146,7 @@ const DESCRIPTION = [
   WORDING,
   'title: the overall problem in 3-6 plain words. status: done, active (being worked on now), pending, or wait (waiting on the person).',
   'model: which model runs the step (Opus, Sonnet, Haiku); left out, the session model. Tokens and time are measured for you.',
-  'owner and parts: who runs a step (lead, or a helper type) and the independent parts it is split into, each with its owner; helpers you start are tied to these parts on their own.',
+  'owner and parts: who runs a step and its independent parts.',
   'Send an empty items list to clear it.',
 ].join(' ')
 
@@ -156,13 +156,9 @@ const PROMPT_SECTION = {
   scope: 'session',
 } as const
 const ORCHESTRATION = [
-  'Before you start any request with two or more parts, split it.',
-  '1) Name the parts that do not wait on each other’s results.',
-  '2) Give each an owner. You, the lead, keep design, judgement and the final merge; hand the rest to helpers with the Agent tool, on the cheapest tier that can do it (low: mechanical and fully specified; mid: reading code with light judgement; high: design and root causes).',
-  '3) Start every independent helper in the same message, not one by one.',
-  '4) Record the split in the live-checklist set call: each step’s owner, and its parts with their owners. Helpers you start are tied to these parts on their own, and the band shows each one’s progress under its task.',
-  '5) When helpers report, check each result against what the person asked, merge them, and mark the parts done.',
-  'A request with a single part you do yourself needs no helpers: name the lead as its owner.',
+  'Split any request with two or more independent parts.',
+  'Keep design, judgement and the merge yourself; hand the rest to helpers on the cheapest tier that can do it, all started in one message.',
+  'Record each step’s owner and parts in the set call (helpers you start are tied to them automatically), then check and merge their results.',
 ].join(' ')
 const ORCH_SECTION = {
   id: 'live-checklist:orchestration',
@@ -171,7 +167,7 @@ ${ORCHESTRATION}`,
   scope: 'session',
 } as const
 // What the set call says back when a list of several open steps has no owners or parts yet.
-const UNSPLIT_NUDGE = ' Not split yet: name each step’s owner (lead or a helper) and its parts, start the independent helpers in one message, then send the list again.'
+const UNSPLIT_NUDGE = ' Not split yet: add owners and parts, and start independent helpers together.'
 const SET_TOOL = 'mcp__live-checklist__set'
 
 // Colours per theme. Text and blue sit as light as they can while still at least 5:1:
@@ -1038,15 +1034,15 @@ const registerDoer: Register = (on, options) => {
                 fix: { type: 'string', description: "How it gets solved, one plain sentence under 16 words, no jargon (e.g. 'Tick a step off the moment its work ends')." },
                 status: { type: 'string', enum: STATUSES },
                 model: { type: 'string', description: 'Opus, Sonnet or Haiku: the model that runs this step.' },
-                owner: { type: 'string', description: "Who runs the step: 'lead', or the helper type that takes it (e.g. 'Explore', 'general-purpose')." },
+                owner: { type: 'string', description: "'lead' or a helper type." },
                 parts: {
                   type: 'array',
-                  description: 'The step split into parts that do not wait on each other, each with its owner. Helpers you start are tied to these on their own.',
+                  description: 'Independent parts of the step, each with an owner.',
                   items: {
                     type: 'object',
                     properties: {
-                      text: { type: 'string', description: 'The part, in a few plain words.' },
-                      owner: { type: 'string', description: "'lead', or the helper type or name that takes it." },
+                      text: { type: 'string' },
+                      owner: { type: 'string' },
                       status: { type: 'string', enum: STATUSES },
                     },
                     required: ['text'],
