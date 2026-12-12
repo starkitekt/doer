@@ -113,6 +113,10 @@ The band does not wait for `set`: every prompt draws it at once (a title from th
 
 > For every multi-step task, explain each problem and its fix with the live-checklist tool, and update it at each step.
 
+## Motion
+
+The band eases like a spring: it grows as rows ease in and shrinks through a settling space, instead of jumping. Turn it off in the mod settings (`motion`) to make it snap.
+
 ## Agent office
 
 The pixel office is hidden from the band for now, to leave the room to tasks, helpers and background jobs. Type `/office` to open it in its own pane: the lead is the design manager, helpers say what they are up to in plain, quirky words. The colour key reads write, build, read, research, web, overthink, help. Drawn text is in Geist; speech bubbles keep their comic lettering.

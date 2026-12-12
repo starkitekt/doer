@@ -534,14 +534,37 @@ const RETRY_WAIT_MS = 180000
 
 // Your settings (the manifest's userConfig): whether failed helpers are rerun, and words that pin a tier.
 // A word matches the agent type or the description, case-insensitively; high beats mid beats low.
-type Config = { retry: boolean; autoUpdate: boolean; pins: Record<Tier, string[]> }
+type Config = { retry: boolean; autoUpdate: boolean; motion: boolean; pins: Record<Tier, string[]> }
 const words = (v: unknown) => String(v ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
-let cfg: Config = { retry: true, autoUpdate: true, pins: { low: [], mid: [], high: [] } }
+let cfg: Config = { retry: true, autoUpdate: true, motion: true, pins: { low: [], mid: [], high: [] } }
 const readConfig = (o: Readonly<Record<string, unknown>> | undefined): Config => ({
   retry: o?.retry !== false,
   autoUpdate: o?.autoUpdate !== false,
+  motion: o?.motion !== false,
   pins: { low: words(o?.alwaysLow), mid: words(o?.alwaysMid), high: words(o?.alwaysHigh) },
 })
+
+// Spring motion for the band's height. The app has no animation of its own for a changing tree, so the band keeps
+// a height (in px) that chases the height its rows need, as a lightly damped spring: rows ease in as the height grows
+// and a blank, shrinking spacer takes up the slack as it falls. A timer only asks for redraws; the physics runs from
+// the clock at each draw. Off (`motion: false`) the band snaps, as before.
+type Spring = { x: number; v: number; at: number }
+const SPRING_K = 180
+const SPRING_C = 24
+let spring: Spring | null = null
+let springTimer: { cancel: () => void } | undefined
+const stepSpring = (s: Spring, target: number, now: number): Spring => {
+  const dt = Math.min(0.12, Math.max(0, (now - s.at) / 1000))
+  const n = Math.max(1, Math.ceil(dt / 0.008))
+  const h = dt / n
+  let { x, v } = s
+  for (let i = 0; i < n; i += 1) {
+    v += (-SPRING_K * (x - target) - SPRING_C * v) * h
+    x += v * h
+  }
+  return { x, v, at: now }
+}
+const springSettled = (s: Spring, target: number) => Math.abs(s.x - target) < 0.6 && Math.abs(s.v) < 3
 
 const isEntry = (v: unknown): v is Entry => typeof v === 'object' && v !== null && typeof (v as Entry).id === 'string' && typeof (v as Entry).outcome === 'string'
 
@@ -1214,11 +1237,12 @@ const registerDoer: Register = (on, options) => {
         </Box>
       )
     }
+    const whyOf = (i: Item) => (lvl >= 1 && !(i.status === 'active' || isCur(i)) ? '' : [explain(i), i === jobItem && slow ? slow : ''].filter(Boolean).join(' · '))
     const row = (i: Item, k: string) => {
       const isDone = i.status === 'done'
       const isNow = i.status === 'active' || isCur(i)
       const took = stats(liveOf(i))
-      const why = lvl >= 1 && !(i.status === 'active' || isCur(i)) ? '' : [explain(i), i === jobItem && slow ? slow : ''].filter(Boolean).join(' · ')
+      const why = whyOf(i)
       const line = (
         <Box key="l" flexDirection="row" alignItems="center" gap="sm">
           <Text key="t" color="text" weight="regular" wrap="truncate-end">
@@ -1302,6 +1326,61 @@ const registerDoer: Register = (on, options) => {
     }
     while (lvl < 3 && !fits(lvl)) lvl += 1
     // No card or border of its own: the app's grey tray around the band is the frame.
+    // The rows, each with the height it takes (px, as measured: a line row 36, one with a fix line 56, a note 28).
+    type Unit = { key: string; px: number; el: any }
+    const units: Unit[] = []
+    if (l.items.length > 1) {
+      const pctAll = Math.round((done.length / l.items.length) * 100)
+      units.push({
+        key: 'overall',
+        px: lvl >= 1 ? 28 : 56,
+        el: (
+          <Box key="overall" flexDirection="column" gap="xs">
+            {lvl >= 1 ? null : note('more', `${done.length} of ${l.items.length} done · ${pctAll}%`)}
+            {graphic ? <Svg key="ob" source={wideBar(P, pctAll)} alt={`${done.length} of ${l.items.length} steps done`} height={LINE} isInteractive /> : null}
+          </Box>
+        ),
+      })
+    }
+    ;(lvl >= 2 ? openSteps : l.items).slice(0, lvl >= 3 ? Math.max(1, maxRows - 6) : undefined).forEach((i, n) => {
+      const liveHere = i === nowItem && live.length > 0 ? live.length * 24 : 0
+      units.push({ key: 'r' + n, px: 36 + (whyOf(i) ? 20 : 0) + liveHere, el: row(i, 'r' + n) })
+    })
+    if (appTasks.length > 0) units.push({ key: 'apphead', px: 28, el: note('apphead', `Tasks · ${appTasks.filter(t => t.status === 'completed').length} of ${appTasks.length} done`) })
+    ;(lvl >= 2 ? openApp : appTasks).slice(0, lvl >= 3 ? Math.max(0, maxRows - 7 - Math.max(1, maxRows - 6)) : undefined).forEach((t, n) => units.push({ key: 'a' + n, px: 36, el: appRow(t, 'a' + n) }))
+    others0.forEach((a, n) => units.push({ key: 'x' + n, px: 28, el: agentRow(a, 'x' + n) }))
+    jobList.forEach((j, n) => units.push({ key: 'j' + n, px: 28, el: jobRow(j, 'j' + n) }))
+    if (stale) units.push({ key: 'stale', px: 28, el: note('stale', staleNote) })
+    // The spring chases the total. Growing, only the rows it has reached are drawn (the rest ease in); falling, every
+    // row is drawn at once and a blank spacer, shrinking, holds the space.
+    const target = units.reduce((n, u) => n + u.px, 0)
+    const nowS = await $.clock.now()
+    if (!cfg.motion || spring === null) spring = { x: target, v: 0, at: nowS }
+    else spring = stepSpring(spring, target, nowS)
+    if (springSettled(spring, target)) {
+      spring = { x: target, v: 0, at: nowS }
+      springTimer?.cancel()
+      springTimer = undefined
+    } else if (!springTimer) {
+      springTimer = $.clock.every(33, () => void Promise.resolve($.ui.invalidate('ui.render')).catch(() => {}))
+    }
+    const reach = spring.x
+    let shownPx = 0
+    const visible: any[] = []
+    for (const u of units) {
+      if (reach >= target || shownPx + u.px <= reach + 1) {
+        visible.push(u.el)
+        shownPx += u.px
+      } else break
+    }
+    const gapPx = Math.round(Math.max(0, reach >= target ? reach - target : reach - shownPx))
+    const spacer =
+      gapPx < 2 ? null : graphic ? (
+        <Svg key="spring" source={`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="${gapPx}"/>`} alt="spacer" width={1} height={gapPx} />
+      ) : (
+        <Box key="spring" height={Math.max(0, Math.round(gapPx / LINE))} />
+      )
+
     const own = (
       <Box key="doer" flexDirection="column" paddingX="md" paddingTop={0} paddingBottom={0}>
         <Box key="head" flexDirection="row" alignItems="center" gap="sm" marginBottom="sm">
@@ -1342,18 +1421,8 @@ const registerDoer: Register = (on, options) => {
           ) : null}
         </Box>
         <Box key="rows" flexDirection="column" gap="sm">
-          {l.items.length > 1 ? (
-            <Box key="overall" flexDirection="column" gap="xs">
-              {lvl >= 1 ? null : note('more', `${done.length} of ${l.items.length} done · ${Math.round((done.length / l.items.length) * 100)}%`)}
-              {graphic ? <Svg key="ob" source={wideBar(P, Math.round((done.length / l.items.length) * 100))} alt={`${done.length} of ${l.items.length} steps done`} height={LINE} isInteractive /> : null}
-            </Box>
-          ) : null}
-          {(lvl >= 2 ? openSteps : l.items).slice(0, lvl >= 3 ? Math.max(1, maxRows - 6) : undefined).map((i, n) => row(i, 'r' + n))}
-          {appTasks.length > 0 ? note('apphead', `Tasks · ${appTasks.filter(t => t.status === 'completed').length} of ${appTasks.length} done`) : null}
-          {(lvl >= 2 ? openApp : appTasks).slice(0, lvl >= 3 ? Math.max(0, maxRows - 7 - Math.max(1, maxRows - 6)) : undefined).map((t, n) => appRow(t, 'a' + n))}
-          {others0.map((a, n) => agentRow(a, 'x' + n))}
-          {jobList.map((j, n) => jobRow(j, 'j' + n))}
-          {stale ? note('stale', staleNote) : null}
+          {visible}
+          {spacer}
         </Box>
       </Box>
     )

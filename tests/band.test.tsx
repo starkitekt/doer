@@ -3,9 +3,12 @@
 // Adversarial tests: garbage input, odd timing, failing engine calls, every surface.
 // Run with `claude plugin test .` in the repo root.
 
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, mock, test as baseTest } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
+// Every test runs with the spring off, so a draw is the settled band; the motion tests turn it on.
+const test: typeof baseTest = ((name: string, a: any, b?: any) =>
+  typeof a === 'function' ? baseTest(name, { options: { motion: false } }, a) : baseTest(name, { ...a, options: { motion: false, ...(a.options ?? {}) } }, b)) as any
 type $T = Parameters<TestBody>[0]
 type OnT = Parameters<TestBody>[1]
 type Surface = 'terminal' | 'desktop' | 'vscode' | 'mobile'
@@ -98,7 +101,7 @@ async function boot($: $T, on: OnT, w: World = {}) {
   const draw = async (surface: Surface = 'desktop', props: object = {}) => {
     const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'AbovePrompt', props: { ...PROPS, ...props } })
     const texts = (await ui.findAll({ type: 'Text' } as any)).map(t => ({ text: t.text, color: t.props.color }))
-    const svgs = surface === 'terminal' ? [] : (await ui.findAll({ type: 'Svg' } as any)).map(s => String(s.props.alt)).filter(a => !a.startsWith('Office with') && !a.endsWith('steps done'))
+    const svgs = surface === 'terminal' ? [] : (await ui.findAll({ type: 'Svg' } as any)).map(s => String(s.props.alt)).filter(a => !a.startsWith('Office with') && !a.endsWith('steps done') && a !== 'spacer')
     await ui.unmount()
     const all = texts.map(t => t.text).filter(t => !t.startsWith('Office'))
     return { texts, svgs, all, color: (text: string) => texts.find(t => t.text === text)?.color }
@@ -1229,4 +1232,30 @@ test('extreme layout: any list in any number of rows keeps the title, the runnin
     }
   }
   expect(checked).toBe(shapes.length * 11)
+})
+
+test('motion: the band eases to a taller height as a spring, and settles on the full list', { options: { motion: true } }, async ($, on) => {
+  const { set, clock } = await boot($, on)
+  await set({ title: 'M', items: [step('m0', 'pending')] })
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...PROPS } })
+  const rows = async () => (await ui.findAll({ type: 'Text' } as any)).map(x => String(x.text)).filter(x => /^m\d+$/.test(x))
+  expect(await rows()).toEqual(['m0'])
+  await set({ title: 'M', items: Array.from({ length: 6 }, (_, n) => step(`m${n}`, 'pending')) })
+  const early = await rows()
+  expect(early.length).toBeLessThan(6)
+  for (let k = 0; k < 40; k += 1) await clock.advance(50)
+  expect(await rows()).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5'])
+  await ui.unmount()
+})
+
+test('motion: a falling band draws every row at once and holds the space with a shrinking spacer', { options: { motion: true } }, async ($, on) => {
+  const { set, clock } = await boot($, on)
+  await set({ title: 'M', items: Array.from({ length: 6 }, (_, n) => step(`m${n}`, 'pending')) })
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...PROPS } })
+  await set({ title: 'M', items: [step('m0', 'pending')] })
+  const spacers = async () => (await ui.findAll({ type: 'Svg' } as any)).filter(s => s.props.alt === 'spacer').length
+  expect(await spacers()).toBe(1)
+  for (let k = 0; k < 40; k += 1) await clock.advance(50)
+  expect(await spacers()).toBe(0)
+  await ui.unmount()
 })
