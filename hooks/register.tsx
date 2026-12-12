@@ -157,7 +157,7 @@ const PROMPT_SECTION = {
   scope: 'session',
 } as const
 const ORCHESTRATION = [
-  'Split any request with two or more independent parts.',
+  'Split any request with two or more independent parts, and run the split with the swarm tool: it starts the helpers for you and hands their results back.',
   'Keep design, judgement and the merge yourself; hand the rest to helpers on the cheapest tier that can do it, all started in one message.',
   'Record each step’s owner and parts in the set call (helpers you start are tied to them automatically), then check and merge their results.',
 ].join(' ')
@@ -169,6 +169,8 @@ ${ORCHESTRATION}`,
 } as const
 // What the set call says back when a list of several open steps has no owners or parts yet.
 const UNSPLIT_NUDGE = ' Not split yet: add owners and parts, and start independent helpers together.'
+const SWARM_DESC = 'Run a split: give the parts, each with a full prompt, and the helpers are started for you (independent parts together, parts with after in order), watched, and their results handed back for you to check and merge. Use it for any request with two or more independent parts. Parts show under the task on their own.'
+const SWARM_TOOL = 'mcp__live-checklist__swarm'
 const SET_TOOL = 'mcp__live-checklist__set'
 
 // Colours per theme. Text and blue sit as light as they can while still at least 5:1:
@@ -488,7 +490,7 @@ async function linkPart($: EngineInterface, description: string, agentId: string
     const k = at >= 0 ? at : Math.max(0, l.items.findIndex(i => i.status !== 'done'))
     const step = l.items[k] as Item
     const parts = [...(step.parts ?? [])]
-    const score = (p: Part) => (p.agentId ? -1 : (kind && p.owner?.toLowerCase() === kind.toLowerCase() ? 1 : 0) + overlap(p.text, description) * 2)
+    const score = (p: Part) => (p.agentId ? -1 : p.text === oneLine(description, 80) ? 100 : (kind && p.owner?.toLowerCase() === kind.toLowerCase() ? 1 : 0) + overlap(p.text, description) * 2)
     let best = -1
     let top = 0
     parts.forEach((p, i) => {
@@ -794,6 +796,92 @@ async function retry($: EngineInterface, agentId: string, e: { reason: string; a
   return got && !failed(outcomeOf(got)) ? got.answer : undefined
 }
 
+// ---- Swarm: the lead hands over a split; the mod launches the helpers (in waves, a few at once), waits and hands back each result. ----
+// The mod only dispatches and waits. Every part is an ordinary helper: it goes through the same routing, tracking and retry as any other.
+const SWARM_PARTS_MAX = 8
+const SWARM_CONCURRENCY = 4
+const SWARM_WAIT_MS = 600_000
+const SWARM_ANSWER_MAX = 3000
+type SwarmPart = { text: string; prompt: string; kind: string; tier?: Tier; after: number[] }
+const parseSwarm = (raw: unknown): SwarmPart[] =>
+  (Array.isArray(raw) ? raw : [])
+    .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object')
+    .slice(0, SWARM_PARTS_MAX)
+    .map(p => ({
+      text: oneLine(p.text, 80),
+      prompt: typeof p.prompt === 'string' ? p.prompt.slice(0, 20_000) : '',
+      kind: oneLine(p.kind, 40) || 'general-purpose',
+      tier: (TIERS as string[]).includes(String(p.tier)) ? (p.tier as Tier) : undefined,
+      after: Array.isArray(p.after) ? p.after.filter((n): n is number => Number.isInteger(n)) : [],
+    }))
+    .filter(p => p.text && p.prompt)
+// Waves: a part runs once every part it comes after has ended. A part waiting on itself, on something missing or on a loop runs last.
+const waves = (parts: SwarmPart[]): number[][] => {
+  const left = new Set(parts.map((_, i) => i))
+  const out: number[][] = []
+  while (left.size) {
+    const ready = [...left].filter(i => (parts[i] as SwarmPart).after.every(a => a === i || a < 0 || a >= parts.length || !left.has(a)))
+    const wave = ready.length ? ready : [...left]
+    out.push(wave)
+    for (const i of wave) left.delete(i)
+  }
+  return out
+}
+function waitLong($: EngineInterface, id: string) {
+  const have = answers.get(id)
+  if (have) return Promise.resolve(have)
+  return Promise.race([new Promise<void>(res => waiting.set(id, res)).then(() => answers.get(id)), $.clock.sleep(SWARM_WAIT_MS).then(() => undefined)]).finally(() => waiting.delete(id))
+}
+async function runSwarm($: EngineInterface, goal: string, parts: SwarmPart[]): Promise<string> {
+  // The parts show under the running step first, so the band lists the whole split before any helper starts.
+  const now = await $.clock.now()
+  const m = (await read($, meter)) ?? { tokens: 0, model: '' }
+  const seed = parts.map((p): Part => ({ text: p.text, status: 'pending', owner: p.kind === 'general-purpose' ? 'helper' : p.kind }))
+  await update($, list, l => {
+    if (!l || !l.items.length)
+      return { title: goal || 'Swarm', items: [{ text: goal || 'Swarm', status: 'active', fix: 'Split across helpers and merged', owner: OWNER_LEAD, startedAt: now, startTok: m.tokens, parts: seed }], at: now, tokAt: m.tokens, source: 'set' } as List
+    const at = l.items.findIndex(i => i.status === 'active')
+    const k = at >= 0 ? at : Math.max(0, l.items.findIndex(i => i.status !== 'done'))
+    const step = l.items[k] as Item
+    const have = step.parts ?? []
+    const add = seed.filter(s => !have.some(h => h.text === s.text))
+    return { ...l, items: l.items.map((i, n) => (n === k ? { ...i, parts: [...have, ...add].slice(0, PART_MAX) } : i)) }
+  })
+  const results: { text: string; kind: string; status: string; answer: string }[] = []
+  const got = new Map<number, { status: string; answer: string }>()
+  for (const wave of waves(parts)) {
+    // At most a few at once; the rest of the wave starts as these end.
+    const queue = [...wave]
+    const worker = async () => {
+      for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
+        const p = parts[i] as SwarmPart
+        const earlier = p.after.filter(a => got.has(a) && a !== i).map(a => `Result of "${(parts[a] as SwarmPart).text}":\n${(got.get(a) as { answer: string }).answer}`)
+        const prompt = earlier.length ? `${p.prompt}\n\n${earlier.join('\n\n')}` : p.prompt
+        try {
+          const started = await $.agent.spawn({ prompt, description: p.text, subagentType: p.kind, ...(p.tier ? { model: ALIAS[p.tier] } : {}) } as any)
+          if (started.deny || !started.agentId) {
+            got.set(i, { status: 'refused', answer: String(started.deny ?? 'the helper could not start') })
+            continue
+          }
+          const ans = await waitLong($, started.agentId)
+          answers.delete(started.agentId)
+          got.set(i, ans ? { status: outcomeOf(ans) === 'ok' ? 'ok' : outcomeOf(ans), answer: ans.answer.trim().slice(0, SWARM_ANSWER_MAX) } : { status: 'timed out', answer: '' })
+        } catch (err) {
+          got.set(i, { status: 'error', answer: String((err as Error)?.message ?? err).slice(0, 200) })
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(SWARM_CONCURRENCY, wave.length) }, worker))
+  }
+  parts.forEach((p, i) => results.push({ text: p.text, kind: p.kind, ...(got.get(i) ?? { status: 'not run', answer: '' }) }))
+  const bad = results.filter(r => r.status !== 'ok').length
+  return [
+    `Swarm done: ${results.length - bad} of ${results.length} parts ended well.`,
+    ...results.map((r, i) => `\n[${i + 1}] ${r.text} (${r.kind}) — ${r.status}\n${r.answer || '(no answer)'}`),
+    '\nYou are the lead: check each result against what was asked, redo or fix any part that failed, merge, then mark the steps done.',
+  ].join('\n')
+}
+
 // A subagent's turn ended: how, how long, and what it cost.
 async function agentEnded($: EngineInterface, agentId: string, e: { reason: string; answer: string; durationMs: number }) {
   const outcome = outcomeOf(e)
@@ -1019,6 +1107,32 @@ const registerDoer: Register = (on, options) => {
     syncTimer = $.clock.every(4000, checkSync)
     await $.command.register({ name: 'routing', description: 'How each model tier has done on helpers, and your overrides' }).catch(() => undefined)
     await $.tool.register({
+      name: 'swarm',
+      description: SWARM_DESC,
+      isDeferred: false,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          goal: { type: 'string', description: 'What the whole split achieves, in one line.' },
+          parts: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                text: { type: 'string', description: 'The part, in a few words.' },
+                prompt: { type: 'string', description: 'Everything the helper needs: files, what to do, what to return. It sees nothing else.' },
+                kind: { type: 'string', description: "Helper type, e.g. 'Explore', 'general-purpose'." },
+                tier: { type: 'string', enum: ['low', 'mid', 'high'], description: 'Cheapest that can do it; left out, the router picks.' },
+                after: { type: 'array', items: { type: 'number' }, description: 'Indexes (from 0) of parts whose results this one needs first.' },
+              },
+              required: ['text', 'prompt'],
+            },
+          },
+        },
+        required: ['goal', 'parts'],
+      },
+    }).catch(() => undefined)
+    await $.tool.register({
       name: 'set',
       description: DESCRIPTION,
       isDeferred: false,
@@ -1168,6 +1282,14 @@ const registerDoer: Register = (on, options) => {
       return r
     })
   }
+
+  on('tool.call', { tool: SWARM_TOOL }, async ($, e) => {
+    const input = e as unknown as { goal?: unknown; parts?: unknown }
+    const parts = parseSwarm(input.parts)
+    if (!parts.length) return { result: 'Nothing to run: give parts, each with text and prompt.', text: 'Nothing to run: give parts, each with text and prompt.', isError: true } as any
+    const text = await runSwarm($, oneLine(input.goal, 120), parts).catch(err => `Swarm failed: ${String((err as Error)?.message ?? err).slice(0, 200)}`)
+    return { result: text, text } as any
+  })
 
   on('tool.call', { tool: SET_TOOL }, async ($, e) => {
     try {

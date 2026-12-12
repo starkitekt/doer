@@ -117,6 +117,10 @@ The band does not wait for `set`: every prompt draws it at once (a title from th
 
 Every request with two or more parts is split: the lead keeps design, judgement and the merge, and hands the rest to helpers on the cheapest tier that can do it. The standing rule is told to every chat that can draw the band, and the checklist tool takes an `owner` and `parts` per step. Each helper you start is tied to the part it serves (or gets one of its own) under the running step, with its owner, tokens and time, and a team line counts the parts done. A list of several open steps with no owners is flagged, in the band and in the reply to the tool.
 
+## Swarm
+
+The `swarm` tool runs a split for the lead. Claude gives the goal and the parts (each with a full prompt, an optional helper type, tier and `after` list); the mod starts the helpers (independent parts together, at most four at once, `after` parts in later waves with the earlier results handed in), waits, and returns every result for Claude to check and merge. The mod only dispatches and waits: each part is an ordinary helper, routed, tracked and retried like any other, and shows under the task with its owner, tokens and time. The overall bar fills as helpers end.
+
 ## Motion
 
 The band eases like a spring: it grows as rows ease in and shrinks through a settling space, instead of jumping. Turn it off in the mod settings (`motion`) to make it snap.

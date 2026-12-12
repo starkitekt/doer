@@ -1362,3 +1362,43 @@ test('the overall bar fills as each helper ends', async ($, on) => {
   expect(before).toBe('1 of 2 done · 50%')
   expect(after).toBe('1 of 2 done · 75%')
 })
+
+// ---- Swarm: the mod launches the helpers and hands the results back. ----
+// The test engine answers a plugin's own spawn without an agent id (only the real engine sets one), so a part here ends as
+// "refused": these tests cover the split, the launch calls, the waves, the band and the reply, not the wait for a live helper.
+const SWARM = 'mcp__live-checklist__swarm'
+
+test('swarm: every part is launched as a helper with its type and tier, and the parts show in the band', async ($, on) => {
+  const w = orchestra($, on)
+  const { draw } = await boot($, on, { seen: w.seen })
+  await $.prompt.submit({ text: 'do both' })
+  const r = (await $.tool.call({ tool: SWARM, goal: 'Do both jobs', parts: [{ text: 'List the hooks', prompt: 'list them', kind: 'Explore', tier: 'low' }, { text: 'Count README lines', prompt: 'count' }] } as any)) as any
+  expect(w.seen.map((s: any) => s.description)).toEqual(['List the hooks', 'Count README lines'])
+  expect(w.seen[0]).toMatchObject({ model: 'haiku', subagent_type: 'Explore', prompt: 'list them' })
+  expect(r.result).toContain('Swarm done: 0 of 2 parts ended well.')
+  expect(r.result).toContain('[1] List the hooks (Explore)')
+  expect(r.result).toContain('check each result')
+  const d = await draw()
+  expect(d.all).toContain('List the hooks')
+  expect(d.all).toContain('Count README lines')
+})
+
+test('swarm: a part that comes after another is launched second and is given the first result', async ($, on) => {
+  const w = orchestra($, on)
+  await boot($, on, { seen: w.seen })
+  await $.prompt.submit({ text: 'chain' })
+  const r = (await $.tool.call({ tool: SWARM, goal: 'Chain', parts: [{ text: 'Second', prompt: 'two', after: [1] }, { text: 'First', prompt: 'one' }] } as any)) as any
+  expect(w.seen.map((s: any) => s.description)).toEqual(['First', 'Second'])
+  expect(w.seen[1].prompt).toContain('Result of "First"')
+  expect(r.result).toContain('[1] Second')
+})
+
+test('swarm: a loop of dependencies still runs every part, and empty input is refused', async ($, on) => {
+  const w = orchestra($, on)
+  await boot($, on, { seen: w.seen })
+  await $.prompt.submit({ text: 'loop' })
+  await $.tool.call({ tool: SWARM, goal: 'Loop', parts: [{ text: 'A', prompt: 'a', after: [1] }, { text: 'B', prompt: 'b', after: [0] }] } as any)
+  expect(w.seen).toHaveLength(2)
+  const none = (await $.tool.call({ tool: SWARM, goal: 'x', parts: [] } as any)) as any
+  expect(none.result).toContain('Nothing to run')
+})
