@@ -551,6 +551,7 @@ const readConfig = (o: Readonly<Record<string, unknown>> | undefined): Config =>
 type Spring = { x: number; v: number; at: number }
 const SPRING_K = 180
 const SPRING_C = 24
+const SPRING_MAX_V = 2400 // px per second: a far jump glides instead of leaping
 let spring: Spring | null = null
 let springTimer: { cancel: () => void } | undefined
 const stepSpring = (s: Spring, target: number, now: number): Spring => {
@@ -560,6 +561,7 @@ const stepSpring = (s: Spring, target: number, now: number): Spring => {
   let { x, v } = s
   for (let i = 0; i < n; i += 1) {
     v += (-SPRING_K * (x - target) - SPRING_C * v) * h
+    v = Math.max(-SPRING_MAX_V, Math.min(SPRING_MAX_V, v))
     x += v * h
   }
   return { x, v, at: now }
