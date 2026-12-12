@@ -1339,6 +1339,9 @@ const registerDoer: Register = (on, options) => {
     const appTasks = mirrored
     const liveIds = new Set(nowItem && live.length ? live.map(a => a.id) : [])
     const others0 = (await $.agent.list().catch(() => [])).filter(a => ['pending', 'running', 'waiting'].includes(a.status) && !liveIds.has(a.id))
+    // Helpers still running mean the work is not over, whatever the steps say: the count and bar never reach full while one runs.
+    const helpersRun = live.length > 0 || others0.length > 0
+    const doneN = helpersRun && done.length === l.items.length ? l.items.length - 1 : done.length
     const jobRow = (j: Job, k: string) => {
       const info = [j.kind, oneLine(j.label, 50), mmss(Math.max(0, now0 - j.since))].filter(Boolean).join(' · ')
       return (
@@ -1475,14 +1478,14 @@ const registerDoer: Register = (on, options) => {
     type Unit = { key: string; px: number; el: any }
     const units: Unit[] = []
     if (l.items.length > 1) {
-      const pctAll = Math.round((done.length / l.items.length) * 100)
+      const pctAll = Math.round((doneN / l.items.length) * 100)
       units.push({
         key: 'overall',
         px: lvl >= 1 ? 28 : 56,
         el: (
           <Box key="overall" flexDirection="column" gap="xs">
-            {lvl >= 1 ? null : note('more', `${done.length} of ${l.items.length} done · ${pctAll}%`)}
-            {graphic ? <Svg key="ob" source={wideBar(P, pctAll)} alt={`${done.length} of ${l.items.length} steps done`} height={LINE} isInteractive /> : null}
+            {lvl >= 1 ? null : note('more', `${doneN} of ${l.items.length} done · ${pctAll}%`)}
+            {graphic ? <Svg key="ob" source={wideBar(P, pctAll)} alt={`${doneN} of ${l.items.length} steps done`} height={LINE} isInteractive /> : null}
           </Box>
         ),
       })
@@ -1545,7 +1548,7 @@ const registerDoer: Register = (on, options) => {
           </Box>
           {lvl >= 1 && l.items.length > 1 ? (
             <Text key="ofn" size="footnote" color="text" tabular>
-              {`${done.length} of ${l.items.length} done`}
+              {`${doneN} of ${l.items.length} done`}
             </Text>
           ) : null}
           {routed ? (

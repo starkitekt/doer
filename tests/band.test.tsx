@@ -1338,3 +1338,11 @@ test('orchestration: the standing rule is told to every prompt that can draw the
   expect(rule?.text).toContain('one message')
   expect(rule?.text).toContain('owner')
 })
+
+test('steps all marked done while a helper still runs: the count and bar stay below full', async ($, on) => {
+  const { set, draw } = await boot($, on, { agents: [{ id: 'a1', status: 'running', description: 'render frames' }] as any })
+  await set({ title: 'Film', items: [step('a', 'done', { fix: 'fa' }), step('b', 'done', { fix: 'fb' }), step('c', 'done', { fix: 'fc' })] })
+  const d = await draw()
+  expect(d.all).toContain('2 of 3 done · 67%')
+  expect(d.all).not.toContain('3 of 3 done · 100%')
+})
