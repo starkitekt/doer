@@ -81,7 +81,8 @@ const readGit = async (run: Run): Promise<Git | null> => {
 const repoKey = (u: string) => /([^/:\s]+\/[^/:\s]+?)(?:\.git)?\/*$/.exec(u.trim())?.[1]?.toLowerCase() ?? u.trim().toLowerCase()
 
 // 'claude-opus-5-5' -> 'Opus'. Anything unrecognised is kept, cut to 8 characters.
-const shortModel = (m: string) => {
+const shortModel = (m0: string | undefined) => {
+  const m = m0 ?? ''
   const hit = /opus|sonnet|haiku|fable/i.exec(m)
   if (hit) return hit[0].charAt(0).toUpperCase() + hit[0].slice(1).toLowerCase()
   return m.trim().slice(0, 8)
@@ -1342,6 +1343,11 @@ const registerDoer: Register = (on, options) => {
     // Helpers still running mean the work is not over, whatever the steps say: the count and bar never reach full while one runs.
     const helpersRun = live.length > 0 || others0.length > 0
     const doneN = helpersRun && done.length === l.items.length ? l.items.length - 1 : done.length
+    // The bar follows the helpers: the steps still open share the fraction of this prompt's helpers that have ended.
+    const sp = runEntry?.spawns ?? []
+    const frac = sp.length ? sp.filter(x => x.outcome !== undefined && x.outcome !== 'running').length / sp.length : 0
+    const openN = Math.max(l.items.length - doneN, 0)
+    const pctBar = Math.min(helpersRun ? 99 : 100, Math.round(((l.items.length - openN + (helpersRun ? frac * openN : 0)) / l.items.length) * 100))
     const jobRow = (j: Job, k: string) => {
       const info = [j.kind, oneLine(j.label, 50), mmss(Math.max(0, now0 - j.since))].filter(Boolean).join(' · ')
       return (
@@ -1478,7 +1484,7 @@ const registerDoer: Register = (on, options) => {
     type Unit = { key: string; px: number; el: any }
     const units: Unit[] = []
     if (l.items.length > 1) {
-      const pctAll = Math.round((doneN / l.items.length) * 100)
+      const pctAll = pctBar
       units.push({
         key: 'overall',
         px: lvl >= 1 ? 28 : 56,
