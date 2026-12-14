@@ -1627,12 +1627,16 @@ const registerDoer: Register = (on, options) => {
     } else if (l.source === 'set' && l.items.filter(i => i.status !== 'done').length >= 2 && owners.size === 0) {
       units.push({ key: 'unsplit', px: 28, el: note('unsplit', 'Not split into parts yet') })
     }
-    ;(lvl >= 2 ? openSteps : l.items).slice(0, lvl >= 3 ? Math.max(1, maxRows - 6) : undefined).forEach((i, n) => {
+    // Tightest band: the rows left after the title and the notes are shared between the band's own steps and the app's tasks, so neither list vanishes.
+    const budget = Math.max(2, maxRows - 6)
+    const stepsCap = lvl >= 3 ? Math.min((lvl >= 2 ? openSteps : l.items).length, openApp.length ? Math.max(1, Math.ceil(budget / 2)) : budget + 1) : undefined
+    const appCap = lvl >= 3 ? Math.max(0, Math.min(openApp.length, budget - (stepsCap ?? 0))) : undefined
+    ;(lvl >= 2 ? openSteps : l.items).slice(0, stepsCap).forEach((i, n) => {
       const liveHere = (i === nowItem ? live.filter(a => !partAgents.has(a.id)).length * 24 : 0) + partsShown(i).length * 28
       units.push({ key: 'r' + n, px: 36 + (whyOf(i) ? 20 : 0) + liveHere, el: row(i, 'r' + n) })
     })
     if (appTasks.length > 0) units.push({ key: 'apphead', px: 28, el: note('apphead', `Tasks · ${appTasks.filter(t => t.status === 'completed').length} of ${appTasks.length} done`) })
-    ;(lvl >= 2 ? openApp : appTasks).slice(0, lvl >= 3 ? Math.max(0, maxRows - 7 - Math.max(1, maxRows - 6)) : undefined).forEach((t, n) => units.push({ key: 'a' + n, px: 36, el: appRow(t, 'a' + n) }))
+    ;(lvl >= 2 ? openApp : appTasks).slice(0, appCap).forEach((t, n) => units.push({ key: 'a' + n, px: 36, el: appRow(t, 'a' + n) }))
     others0.forEach((a, n) => units.push({ key: 'x' + n, px: 28, el: agentRow(a, 'x' + n) }))
     jobList.forEach((j, n) => units.push({ key: 'j' + n, px: 28, el: jobRow(j, 'j' + n) }))
     if (stale) units.push({ key: 'stale', px: 28, el: note('stale', staleNote) })

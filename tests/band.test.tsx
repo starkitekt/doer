@@ -1402,3 +1402,13 @@ test('swarm: a loop of dependencies still runs every part, and empty input is re
   const none = (await $.tool.call({ tool: SWARM, goal: 'x', parts: [] } as any)) as any
   expect(none.result).toContain('Nothing to run')
 })
+
+test('a very tight band still shows the app tasks beside the band own row', async ($, on) => {
+  const w = orchestra($, on)
+  const { draw, plan } = await boot($, on, { seen: w.seen })
+  await $.prompt.submit({ text: 'Continue' })
+  await plan({ items: Array.from({ length: 7 }, (_, i) => ({ content: `Task ${i}`, status: i === 0 ? 'in_progress' : 'pending' })) })
+  const d = await draw('desktop', { maxRows: 9 })
+  expect(d.all.filter(t => t.startsWith('Task ')).length).toBeGreaterThanOrEqual(2)
+  expect(d.all.some(t => t.startsWith('Tasks · 0 of 7'))).toBe(true)
+})
