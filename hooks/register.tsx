@@ -1351,7 +1351,15 @@ const registerDoer: Register = (on, options) => {
       return next(e)
     }
     // The app's own tasks alone still draw the band, under a plain title.
-    const l: List = l0 ?? { title: 'Tasks', items: [] }
+    const base: List = l0 ?? { title: 'Tasks', items: [] }
+    // Until Claude draws its own list, the app's tasks are the steps: live rows with a model, a mark and a bar, not a
+    // bare list under an opening row. Parts and helpers move to the task in progress.
+    const promote = mirrored.length > 0 && base.source === 'auto'
+    const parts = base.items.flatMap(i => i.parts ?? [])
+    const nowAt = Math.max(0, mirrored.findIndex(t => t.status === 'in_progress'), mirrored.findIndex(t => t.status !== 'completed'))
+    const l: List = promote
+      ? { ...base, items: mirrored.map((t, n): Item => ({ text: t.text, status: t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : 'pending', model: base.items[0]?.model, ...(n === nowAt && parts.length ? { parts } : {}) })) }
+      : base
     // isOpen is kept in state for later use; the band always shows the list.
     await read($, isOpen)
     const ui = $.ui.resolve(e) as unknown as Record<string, any>
@@ -1459,7 +1467,7 @@ const registerDoer: Register = (on, options) => {
       )
     }
     const jobList = (await read($, jobs)) ?? []
-    const appTasks = mirrored
+    const appTasks = promote ? [] : mirrored
     const liveIds = new Set(nowItem && live.length ? live.map(a => a.id) : [])
     const others0 = (await $.agent.list().catch(() => [])).filter(a => ['pending', 'running', 'waiting'].includes(a.status) && !liveIds.has(a.id))
     // Helpers still running mean the work is not over, whatever the steps say: the count and bar never reach full while one runs.
