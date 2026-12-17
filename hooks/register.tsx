@@ -962,12 +962,18 @@ async function begin($: EngineInterface, text: string) {
   }
   await update($, run, () => entry)
   persist($, entry)
-  // Claude's own list, finished or not, stays across prompts until Claude sends a new one: a finished list is
-  // never wiped for the opening row. Only an empty band or the mod's own row is redrawn.
+  // Every prompt is recorded as it comes in, so the band never sits on an earlier request: a finished list (or the mod's own
+  // row) gives way to a row for this prompt; a list still open gets the new input as a follow-up step at its end.
   const prev = await read($, list)
-  if (prev?.source !== 'set') {
+  if (prev?.source !== 'set' || prev.items.every(i => i.status === 'done')) {
     await applyList($, titleOf(text), [{ text: 'Your request is still open', status: 'active' }], 'auto')
+  } else {
+    const follow = `Follow-up: ${titleOf(text)}`
+    if (!prev.items.some(i => i.text === follow))
+      await update($, list, l => (l && l.source === 'set' ? { ...l, items: [...l.items, { text: follow, status: 'pending' as Status, model: l.items[l.items.length - 1]?.model }].slice(0, 60) } : l))
   }
+  // The app's task list from a finished request is not this one's.
+  await update($, appPlan, p => (p && p.every(t => t.status === 'completed') ? null : p)).catch(() => undefined)
   void judge($, text).then(async tier => {
     if (!tier) return
     const cur = await read($, run)
@@ -1039,6 +1045,24 @@ const registerDoer: Register = (on, options) => {
       if (!r.drop && !e.isMeta && !e.command && r.text.trim() && !r.text.trim().startsWith('/')) await begin($, r.text)
     } catch {
       // Bookkeeping only: the prompt itself is never touched.
+    }
+    return r
+  })
+
+  // Input that does not come through the composer (a peer session, a relay, a schedule, a Duet chat, a continuation) never
+  // reaches prompt.submit as a typed prompt, so a turn that starts with no prompt recorded is recorded here: its band row
+  // is drawn from whatever text it began with, and the run is logged like any other.
+  on('turn.start', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agentId !== undefined) return r
+    try {
+      const cur = await read($, run)
+      if (!cur || cur.outcome !== 'running') {
+        const text = e.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+        await begin($, text || 'New input from another chat')
+      }
+    } catch {
+      // Bookkeeping only: the turn itself is never touched.
     }
     return r
   })

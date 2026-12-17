@@ -781,16 +781,20 @@ test('wrap_up closes steps still to do', async ($, on) => {
   expect(d.all.some(t => t.startsWith('3 of 3 done'))).toBe(true)
 })
 
-test('a finished list survives the next prompt, without a stale note', async ($, on) => {
+test('a finished list gives way to the next prompt, and an open list gets it as a follow-up', async ($, on) => {
   const w = orchestra($, on)
   const { set, draw, clock } = await boot($, on, { seen: w.seen })
   await set({ title: 'Old task', items: [step('a', 'done', { fix: 'f' }), step('b', 'done', { fix: 'g' })] })
   await clock.advance(2 * MIN)
   await $.prompt.submit({ text: 'Next thing' })
   const d = await draw()
-  expect(d.all).toContain('Old task')
-  expect(d.all).not.toContain('Your request is still open')
-  expect(d.all.some(t => t.startsWith('Not updated this turn'))).toBe(false)
+  expect(d.all).toContain('Next thing')
+  expect(d.all).not.toContain('Old task')
+  await set({ title: 'Open job', items: [step('a', 'done', { fix: 'f' }), step('b', 'active', { fix: 'g' })] })
+  await $.prompt.submit({ text: 'Also fix the footer' })
+  const e = await draw()
+  expect(e.all).toContain('Open job')
+  expect(e.all).toContain('Follow-up: Also fix the footer')
 })
 
 // ---- Orchestration: auto-drawn band, prompt log, model router --------------------------------
@@ -1351,10 +1355,10 @@ test('the overall bar fills as each helper ends', async ($, on) => {
   const w = orchestra($, on)
   on('turn.complete', () => ({ text: 'ok' }) as any)
   const { set, draw } = await boot($, on, { seen: w.seen, agents: [{ id: 'a1', status: 'running', description: 'x' }] as any })
-  await set({ title: 'Film', items: [step('a', 'done', { fix: 'fa' }), step('b', 'done', { fix: 'fb' })] })
   await $.prompt.submit({ text: 'go' })
   await spawnOf($, 'one')
   await spawnOf($, 'two')
+  await set({ title: 'Film', items: [step('a', 'done', { fix: 'fa' }), step('b', 'done', { fix: 'fb' })] })
   const pct = async () => (await draw()).all.find(t => / done · \d+%/.test(t))
   const before = await pct()
   await $.turn.complete({ ...END, agentId: 'a1' })
@@ -1425,4 +1429,13 @@ test('before Claude draws a list, the app tasks are the live rows, and helpers s
   expect(d.all).toContain('1 of 3 done · 33%')
   expect(d.all).not.toContain('Your request is still open')
   expect(d.all.some(t => t.startsWith('Tasks ·'))).toBe(false)
+})
+
+test('input that arrives without a typed prompt (another chat, a relay) is recorded when its turn starts', async ($, on) => {
+  const w = orchestra($, on)
+  on('turn.start', (_, e) => ({ turnId: (e as any).turnId }) as any)
+  const { draw } = await boot($, on, { seen: w.seen })
+  await $.turn.start({ text: '<message from="duet">Rebook the Delhi flight. It clashes.</message>', turnId: 't9' } as any)
+  const d = await draw()
+  expect(d.all).toContain('Rebook the Delhi flight')
 })
