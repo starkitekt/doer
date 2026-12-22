@@ -938,7 +938,9 @@ async function route($: EngineInterface, e: { subagentType: string; description:
 
 // A short title from the prompt: its first sentence, cut at 60.
 const titleOf = (text: string) => {
-  const first = oneLine(text.split(/[.!?\n]/).find(s => s.trim()) ?? text, 200)
+  // Cut at a sentence end only (a dot inside a URL or a name is not one), with links shown as their host.
+  const plain = text.replace(/https?:\/\/(?:www\.)?([^/\s?#]+)\S*/g, '$1')
+  const first = oneLine(plain.split(/[.!?](?=\s|$)|\n/).find(s => s.trim()) ?? plain, 200)
   return first.length > 60 ? first.slice(0, 59).trimEnd() + '…' : first
 }
 
@@ -969,7 +971,9 @@ async function begin($: EngineInterface, text: string) {
     await applyList($, titleOf(text), [{ text: 'Your request is still open', status: 'active' }], 'auto')
   } else {
     const follow = `Follow-up: ${titleOf(text)}`
-    if (!prev.items.some(i => i.text === follow))
+    // "Continue", "ok", "go on" resume the open list; they are not a new step.
+    const bare = /^\s*(continue|go on|go ahead|keep going|proceed|resume|yes|yep|ok(ay)?|sure|thanks?)\W*$/i.test(text)
+    if (!bare && !prev.items.some(i => i.text === follow))
       await update($, list, l => (l && l.source === 'set' ? { ...l, items: [...l.items, { text: follow, status: 'pending' as Status, model: l.items[l.items.length - 1]?.model }].slice(0, 60) } : l))
   }
   // The app's task list from a finished request is not this one's.
@@ -1378,7 +1382,11 @@ const registerDoer: Register = (on, options) => {
     const base: List = l0 ?? { title: 'Tasks', items: [] }
     // Until Claude draws its own list, the app's tasks are the steps: live rows with a model, a mark and a bar, not a
     // bare list under an opening row. Parts and helpers move to the task in progress.
-    const promote = mirrored.length > 0 && base.source === 'auto'
+    // A list Claude set before this prompt and has not touched since is stale: while the app has its own open tasks,
+    // those are the one list shown, instead of two lists with different counts side by side.
+    const runNow = await read($, run)
+    const staleSet = !!runNow && base.source === 'set' && base.at < runNow.at && base.items.some(i => i.status !== 'done') && mirrored.some(t => t.status !== 'completed')
+    const promote = mirrored.length > 0 && (base.source === 'auto' || staleSet)
     const parts = base.items.flatMap(i => i.parts ?? [])
     const nowAt = Math.max(0, mirrored.findIndex(t => t.status === 'in_progress'), mirrored.findIndex(t => t.status !== 'completed'))
     const l: List = promote

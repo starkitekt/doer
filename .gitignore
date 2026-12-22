@@ -1,2 +1,5 @@
 # Written by Claude Code when it loads the mod from this folder
 .claude-plugin/types/
+
+# Local copies of Claude conversation transcripts
+conversations/
