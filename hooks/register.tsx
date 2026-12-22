@@ -248,6 +248,13 @@ const AGENT_BAR_W = 15 + 84
 const agentBar = (p: Palette) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${AGENT_BAR_W}" height="${LINE}" viewBox="0 0 ${AGENT_BAR_W} ${LINE}">${SCHEME}` +
   `<circle cx="5" cy="10" r="4" fill="${p.accent}">${blink}</circle>${track(p, TRACK_X + 15, 84)}${stripes(p, 15, 84, 'ab')}</svg>`
+// A part's own bar, same width as a helper's: sweeping stripes while it runs, full once it is done, an empty track before.
+const partBar = (p: Palette, s: Status) =>
+  s === 'active'
+    ? agentBar(p)
+    : `<svg xmlns="http://www.w3.org/2000/svg" width="${AGENT_BAR_W}" height="${LINE}" viewBox="0 0 ${AGENT_BAR_W} ${LINE}">${SCHEME}${track(p, TRACK_X + 15, 84)}` +
+      (s === 'done' ? `<rect x="${TRACK_X + 15}" y="${TRACK_Y}" width="84" height="${TRACK_H}" rx="${TRACK_H / 2}" fill="${p.accent}"/>` : '') +
+      `</svg>`
 const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
 const startedAt = new Map<string, number>()
 const bar = (p: Palette, pct: number, est = false) => {
@@ -1537,6 +1544,16 @@ const registerDoer: Register = (on, options) => {
             {p.text}
           </Text>
         </Box>
+        {graphic ? (
+          <Svg
+            key="pb"
+            source={partBar(P, p.status === 'done' ? 'done' : p.status === 'active' ? 'active' : 'pending')}
+            alt={p.status === 'done' ? 'Part done' : p.status === 'active' ? 'Part running' : 'Part not started'}
+            width={AGENT_BAR_W}
+            height={LINE}
+            isInteractive={p.status === 'active'}
+          />
+        ) : null}
         {p.outcome === 'failed' ? (
           <Text key="f" size="footnote" color="error">
             failed

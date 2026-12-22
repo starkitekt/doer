@@ -1439,3 +1439,56 @@ test('input that arrives without a typed prompt (another chat, a relay) is recor
   const d = await draw()
   expect(d.all).toContain('Rebook the Delhi flight')
 })
+
+// ---- Stress: single, multiple and parallel steps, each part with its own bar. ----
+
+const partBars = (svgs: string[]) => svgs.filter(a => a.startsWith('Part '))
+const teamOf = (all: string[]) => all.find(t => t.startsWith('Team ·'))
+
+test('stress single: one step with one part draws one part bar that follows the part', async ($, on) => {
+  const { set, draw } = await boot($, on)
+  await set({ title: 'One', items: [{ text: 'Solo', status: 'active', fix: 'f', parts: [{ text: 'Only part', owner: 'lead' }] }] })
+  expect(partBars((await draw()).svgs)).toEqual(['Part not started'])
+  await set({ title: 'One', items: [{ text: 'Solo', status: 'active', fix: 'f', parts: [{ text: 'Only part', owner: 'lead', status: 'active' }] }] })
+  expect(partBars((await draw()).svgs)).toEqual(['Part running'])
+  await set({ title: 'One', items: [{ text: 'Solo', status: 'done', fix: 'f', parts: [{ text: 'Only part', owner: 'lead', status: 'done' }] }] })
+  expect(partBars((await draw()).svgs)).toEqual(['Part done'])
+})
+
+test('stress parallel: every part of a wide swarm has its own bar in its own state', async ($, on) => {
+  const { set, draw } = await boot($, on)
+  const parts = Array.from({ length: 12 }, (_, n) => ({ text: `Part ${n}`, owner: n % 2 ? 'Explore' : 'general-purpose', status: n < 3 ? 'done' : n < 8 ? 'active' : 'pending' }))
+  await set({ title: 'Swarm', items: [{ text: 'Wide', status: 'active', fix: 'f', parts }] })
+  const bars = partBars((await draw('desktop', { maxRows: 60 })).svgs)
+  expect(bars.length).toBe(12)
+  expect(bars.filter(b => b === 'Part done').length).toBe(3)
+  expect(bars.filter(b => b === 'Part running').length).toBe(5)
+  expect(bars.filter(b => b === 'Part not started').length).toBe(4)
+})
+
+test('stress multiple: parts of several steps each keep their bars, and the team line counts all', async ($, on) => {
+  const { set, draw } = await boot($, on)
+  const mk = (n: number, status: string) => ({ text: `S${n}`, status, fix: 'f', parts: [{ text: `a${n}`, owner: 'Explore', status }, { text: `b${n}`, owner: 'lead', status }] })
+  await set({ title: 'Many', items: [mk(1, 'done'), mk(2, 'active'), mk(3, 'pending')] })
+  const d = await draw('desktop', { maxRows: 60 })
+  expect(partBars(d.svgs).length).toBe(6)
+  expect(teamOf(d.all)).toBe('Team · 2 owners · 2 of 6 parts done')
+})
+
+test('stress tight: a short band keeps the running step\'s part bars and never throws', async ($, on) => {
+  const { set, draw } = await boot($, on)
+  const mk = (n: number, status: string) => ({ text: `S${n}`, status, fix: 'f', parts: Array.from({ length: 4 }, (_, k) => ({ text: `p${n}${k}`, owner: 'Explore', status })) })
+  await set({ title: 'Tight', items: [mk(1, 'done'), mk(2, 'active'), mk(3, 'pending'), mk(4, 'pending')] })
+  for (const maxRows of [4, 6, 8, 12, 20]) {
+    const d = await draw('desktop', { maxRows })
+    expect(partBars(d.svgs).filter(b => b === 'Part running').length).toBe(4)
+  }
+})
+
+test('stress surfaces: part bars are drawn only where graphics exist, and every surface survives a swarm', async ($, on) => {
+  const { set, draw } = await boot($, on)
+  const parts = Array.from({ length: 6 }, (_, n) => ({ text: `P${n}`, owner: 'Explore', status: n % 2 ? 'active' : 'pending' }))
+  await set({ title: 'S', items: [{ text: 'Run', status: 'active', fix: 'f', parts }] })
+  expect(partBars((await draw('terminal')).svgs)).toEqual([])
+  for (const s of ['desktop', 'vscode', 'mobile'] as const) expect(partBars((await draw(s, { maxRows: 40 })).svgs).length).toBe(6)
+})
