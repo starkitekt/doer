@@ -1713,13 +1713,16 @@ const registerDoer: Register = (on, options) => {
       )
     }
 
+    // Indented past the step's glyph, so a task reads as part of the problem above it.
     const appRow = (t: AppTask, k: string) => (
-      <Box key={k} flexDirection="row" alignItems="center" gap="sm">
-        <Box key={k + 'm'} width={7} flexShrink={0} />
-        {glyph(t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : 'pending', k + 'g')}
-        <Text key={k + 't'} color="text" wrap="truncate-end">
-          {t.text}
-        </Text>
+      <Box key={k} flexDirection="row" paddingLeft="lg">
+        <Box key={k + 'r'} flexDirection="row" alignItems="center" gap="sm">
+          <Box key={k + 'm'} width={7} flexShrink={0} />
+          {glyph(t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : 'pending', k + 'g')}
+          <Text key={k + 't'} color="text" wrap="truncate-end">
+            {t.text}
+          </Text>
+        </Box>
       </Box>
     )
 
@@ -1735,7 +1738,7 @@ const registerDoer: Register = (on, options) => {
       const ap = level >= 2 ? openApp : appTasks
       const fixes = st.filter(i => (level >= 1 ? i.status === 'active' : true) && !!explain(i)).length
       const partRows = (level >= 1 ? l.items.filter(i => i.status === 'active') : st).reduce((n, i) => n + (i.parts?.length ?? 0), 0)
-      const rows = partRows + 2 + (l.items.length > 1 ? (level >= 1 ? 1 : 2) : 0) + st.length + fixes + (appTasks.length ? 1 + ap.length : 0) + others0.length + jobList.length + (stale ? 1 : 0)
+      const rows = partRows + 2 + (l.items.length > 1 ? (level >= 1 ? 1 : 2) : 0) + st.length + fixes + ap.length + others0.length + jobList.length + (stale ? 1 : 0)
       return rows * 1.15 + 1 <= maxRows
     }
     while (lvl < 3 && !fits(lvl)) lvl += 1
@@ -1769,12 +1772,18 @@ const registerDoer: Register = (on, options) => {
     const budget = Math.max(2, maxRows - 6)
     const stepsCap = lvl >= 3 ? Math.min((lvl >= 2 ? openSteps : l.items).length, openApp.length ? Math.max(1, Math.ceil(budget / 2)) : budget + 1) : undefined
     const appCap = lvl >= 3 ? Math.max(0, Math.min(openApp.length, budget - (stepsCap ?? 0))) : undefined
-    ;(lvl >= 2 ? openSteps : l.items).slice(0, stepsCap).forEach((i, n) => {
+    const stepsShown = (lvl >= 2 ? openSteps : l.items).slice(0, stepsCap)
+    // The app's tasks sit under the problem being worked on: the running step, else the first one left open. If that
+    // step is cut off or there is none, they follow the last step shown.
+    const host = nowItem ?? l.items.find(i => i.status !== 'done') ?? l.items[l.items.length - 1]
+    const hostAt = host && stepsShown.includes(host) ? stepsShown.indexOf(host) : stepsShown.length - 1
+    const appUnits: Unit[] = (lvl >= 2 ? openApp : appTasks).slice(0, appCap).map((t, n) => ({ key: 'a' + n, px: 36, el: appRow(t, 'a' + n) }))
+    stepsShown.forEach((i, n) => {
       const liveHere = (i === nowItem ? live.filter(a => !partAgents.has(a.id)).length * 24 : 0) + partsShown(i).length * 28
       units.push({ key: 'r' + n, px: 36 + (whyOf(i) ? 20 : 0) + liveHere, el: row(i, 'r' + n) })
+      if (n === hostAt) units.push(...appUnits)
     })
-    if (appTasks.length > 0) units.push({ key: 'apphead', px: 28, el: note('apphead', `Tasks · ${appTasks.filter(t => t.status === 'completed').length} of ${appTasks.length} done`) })
-    ;(lvl >= 2 ? openApp : appTasks).slice(0, appCap).forEach((t, n) => units.push({ key: 'a' + n, px: 36, el: appRow(t, 'a' + n) }))
+    if (stepsShown.length === 0) units.push(...appUnits)
     others0.forEach((a, n) => units.push({ key: 'x' + n, px: 28, el: agentRow(a, 'x' + n) }))
     jobList.forEach((j, n) => units.push({ key: 'j' + n, px: 28, el: jobRow(j, 'j' + n) }))
     if (stale) units.push({ key: 'stale', px: 28, el: note('stale', staleNote) })
