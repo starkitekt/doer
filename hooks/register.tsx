@@ -1559,7 +1559,10 @@ const registerDoer: Register = (on, options) => {
     await Promise.all(
       [...new Set([...live.map(a => a.id), ...[...partOf.values()].filter(p => p.status === 'active').map(p => p.agentId as string)])].map(async id => {
         const part = partOf.get(id)
-        hp.set(id, await helperPct($, id, startedAt.get(id) ?? part?.startedAt ?? now0, part?.owner))
+        const since = startedAt.get(id) ?? part?.startedAt
+        const got = await helperPct($, id, since ?? now0, part?.owner)
+        // With neither a report nor a start time, any percent would be made up: keep the sliding bar.
+        if (since !== undefined || !got.est) hp.set(id, got)
       }),
     )
     const agentRow = (a: (typeof live)[number], k: string) => {

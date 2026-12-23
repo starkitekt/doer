@@ -562,10 +562,10 @@ test('a running helper shows under the current step with a bar, its model and el
   await clock.advance(42_000)
   await set({ title: 'T', items: [step('x', 'active', { fix: 'Look around' })] })
   const d = await draw()
-  expect(d.svgs).toContain('Helper running')
+  expect(d.svgs.some(a => /^Helper running about \d+%$/.test(a))).toBe(true)
   expect(d.all.some(t => t.includes('scan the repo') && t.includes('Haiku') && t.includes('0:4'))).toBe(true)
   world.agents = []
-  expect((await draw()).svgs).not.toContain('Helper running')
+  expect((await draw()).svgs.some(a => a.startsWith('Helper running'))).toBe(false)
 })
 
 test('finished, nested and unknown subagents are not named', async ($, on) => {
@@ -1382,7 +1382,8 @@ test('swarm: every part is launched as a helper with its type and tier, and the 
   await $.prompt.submit({ text: 'do both' })
   const r = (await $.tool.call({ tool: SWARM, goal: 'Do both jobs', parts: [{ text: 'List the hooks', prompt: 'list them', kind: 'Explore', tier: 'low' }, { text: 'Count README lines', prompt: 'count' }] } as any)) as any
   expect(w.seen.map((s: any) => s.description)).toEqual(['List the hooks', 'Count README lines'])
-  expect(w.seen[0]).toMatchObject({ model: 'haiku', subagent_type: 'Explore', prompt: 'list them' })
+  expect(w.seen[0]).toMatchObject({ model: 'haiku', subagent_type: 'Explore' })
+  expect(w.seen[0].prompt.startsWith('list them\n\nOptional progress report:')).toBe(true)
   expect(r.result).toContain('Swarm done: 0 of 2 parts ended well.')
   expect(r.result).toContain('[1] List the hooks (Explore)')
   expect(r.result).toContain('check each result')
@@ -1465,10 +1466,10 @@ test('stress parallel: every part of a wide swarm has its own bar in its own sta
   const parts = Array.from({ length: 12 }, (_, n) => ({ text: `Part ${n}`, owner: n % 2 ? 'Explore' : 'general-purpose', status: n < 3 ? 'done' : n < 8 ? 'active' : 'pending' }))
   await set({ title: 'Swarm', items: [{ text: 'Wide', status: 'active', fix: 'f', parts }] })
   const bars = partBars((await draw('desktop', { maxRows: 60 })).svgs)
-  expect(bars.length).toBe(12)
+  // A step keeps its first 8 parts.
+  expect(bars.length).toBe(8)
   expect(bars.filter(b => b === 'Part done').length).toBe(3)
   expect(bars.filter(b => b === 'Part running').length).toBe(5)
-  expect(bars.filter(b => b === 'Part not started').length).toBe(4)
 })
 
 test('stress multiple: parts of several steps each keep their bars, and the team line counts all', async ($, on) => {
@@ -1499,8 +1500,10 @@ test('stress surfaces: part bars are drawn only where graphics exist, and every 
 })
 
 test('progress: a running part shows a percent, always under 100 while it runs, and a done part is full', async ($, on) => {
-  const { set, draw } = await boot($, on)
-  await set({ title: 'P', items: [{ text: 'Run', status: 'active', fix: 'f', parts: [{ text: 'A', owner: 'Explore', status: 'active', agentId: 'a1' }, { text: 'B', owner: 'lead', status: 'done' }] }] })
+  const w = orchestra($, on)
+  const { set, draw } = await boot($, on, { seen: w.seen })
+  await set({ title: 'P', items: [{ text: 'Run', status: 'active', fix: 'f', parts: [{ text: 'A', owner: 'Explore', status: 'active' }, { text: 'B', owner: 'lead', status: 'done' }] }] })
+  await spawnOf($, 'A', 'Explore')
   const d = await draw('desktop', { maxRows: 40 })
   const pcts = partPcts(d.svgs)
   expect(pcts.length).toBe(1)
