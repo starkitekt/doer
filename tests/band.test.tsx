@@ -1442,7 +1442,8 @@ test('input that arrives without a typed prompt (another chat, a relay) is recor
 
 // ---- Stress: single, multiple and parallel steps, each part with its own bar. ----
 
-const partBars = (svgs: string[]) => svgs.filter(a => a.startsWith('Part '))
+const partBars = (svgs: string[]) => svgs.filter(a => a.startsWith('Part ')).map(a => a.replace(/ (about )?\d+%$/, ''))
+const partPcts = (svgs: string[]) => svgs.filter(a => /^Part running/.test(a)).map(a => /(\d+)%$/.exec(a)?.[1])
 const teamOf = (all: string[]) => all.find(t => t.startsWith('Team ·'))
 
 test('stress single: one step with one part draws one part bar that follows the part', async ($, on) => {
@@ -1491,4 +1492,20 @@ test('stress surfaces: part bars are drawn only where graphics exist, and every 
   await set({ title: 'S', items: [{ text: 'Run', status: 'active', fix: 'f', parts }] })
   expect(partBars((await draw('terminal')).svgs)).toEqual([])
   for (const s of ['desktop', 'vscode', 'mobile'] as const) expect(partBars((await draw(s, { maxRows: 40 })).svgs).length).toBe(6)
+})
+
+test('progress: a running part shows a percent, always under 100 while it runs, and a done part is full', async ($, on) => {
+  const { set, draw } = await boot($, on)
+  await set({ title: 'P', items: [{ text: 'Run', status: 'active', fix: 'f', parts: [{ text: 'A', owner: 'Explore', status: 'active', agentId: 'a1' }, { text: 'B', owner: 'lead', status: 'done' }] }] })
+  const d = await draw('desktop', { maxRows: 40 })
+  const pcts = partPcts(d.svgs)
+  expect(pcts.length).toBe(1)
+  expect(Number(pcts[0])).toBeLessThan(96)
+  expect(partBars(d.svgs).sort()).toEqual(['Part done', 'Part running'])
+})
+
+test('progress: a running part with no helper behind it keeps the sliding bar, not a made-up percent', async ($, on) => {
+  const { set, draw } = await boot($, on)
+  await set({ title: 'P', items: [{ text: 'Run', status: 'active', fix: 'f', parts: [{ text: 'A', owner: 'lead', status: 'active' }] }] })
+  expect(partPcts((await draw('desktop', { maxRows: 40 })).svgs)).toEqual([undefined])
 })

@@ -245,17 +245,29 @@ const stripes = (p: Palette, x: number, w: number, id: string) => {
 const track = (p: Palette, x: number, w: number) => `<rect x="${x}" y="${TRACK_Y}" width="${w}" height="${TRACK_H}" rx="${TRACK_H / 2}" fill="${p.fill}" fill-opacity="${p.track}"/>`
 // A running helper or job has no percentage: a blinking dot, then a bar of sweeping stripes.
 const AGENT_BAR_W = 15 + 84
-const agentBar = (p: Palette) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${AGENT_BAR_W}" height="${LINE}" viewBox="0 0 ${AGENT_BAR_W} ${LINE}">${SCHEME}` +
+const MINI_W = AGENT_BAR_W + 36
+const agentBar = (p: Palette, w = AGENT_BAR_W) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${LINE}" viewBox="0 0 ${w} ${LINE}">${SCHEME}` +
   `<circle cx="5" cy="10" r="4" fill="${p.accent}">${blink}</circle>${track(p, TRACK_X + 15, 84)}` +
   // No percent is known, so the bar must not read as full: a short striped segment slides back and forth along the empty track.
   `<clipPath id="abt"><rect x="15" y="${TRACK_Y}" width="84" height="${TRACK_H}" rx="${TRACK_H / 2}"/></clipPath>` +
   `<g clip-path="url(#abt)"><g>${stripes(p, 15, 30, 'ab')}<animateTransform attributeName="transform" type="translate" values="0 0;54 0;0 0" dur="1.6s" repeatCount="indefinite" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.45 0 0.55 1;0.45 0 0.55 1"/></g></g></svg>`
-// A part's own bar, same width as a helper's: sweeping stripes while it runs, full once it is done, an empty track before.
-const partBar = (p: Palette, s: Status) =>
+// A helper's own bar with its percent: exact when the helper reports "<done> <total>", else an estimate marked "~".
+const miniBar = (p: Palette, pct: number, est: boolean) => {
+  const w = Math.max(pct > 0 ? TRACK_H : 0, Math.round((84 * Math.min(100, Math.max(0, pct))) / 100))
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${MINI_W}" height="${LINE}" viewBox="0 0 ${MINI_W} ${LINE}"><style>${GEIST_FACE}</style>${SCHEME}` +
+    `<circle cx="5" cy="10" r="4" fill="${p.accent}">${blink}</circle>${track(p, 15, 84)}${w > 0 ? stripes(p, 15, w, `mb${w}`) : ''}` +
+    `<text x="${15 + 84 + 8}" y="${BASE - 1}" font-family="${GEIST}" font-size="12" fill="${p.grey}">${est ? '~' : ''}${pct}%</text></svg>`
+  )
+}
+// A part's own bar, one width for every state so the rows line up: its helper's percent while it runs, full once done, empty before.
+const partBar = (p: Palette, s: Status, h?: { pct: number; est: boolean }) =>
   s === 'active'
-    ? agentBar(p)
-    : `<svg xmlns="http://www.w3.org/2000/svg" width="${AGENT_BAR_W}" height="${LINE}" viewBox="0 0 ${AGENT_BAR_W} ${LINE}">${SCHEME}${track(p, TRACK_X + 15, 84)}` +
+    ? h
+      ? miniBar(p, h.pct, h.est)
+      : agentBar(p, MINI_W)
+    : `<svg xmlns="http://www.w3.org/2000/svg" width="${MINI_W}" height="${LINE}" viewBox="0 0 ${MINI_W} ${LINE}">${SCHEME}${track(p, TRACK_X + 15, 84)}` +
       (s === 'done' ? `<rect x="${TRACK_X + 15}" y="${TRACK_Y}" width="84" height="${TRACK_H}" rx="${TRACK_H / 2}" fill="${p.accent}"/>` : '') +
       `</svg>`
 const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}`
@@ -372,6 +384,46 @@ let sessionCwd = ''
 let progSeen = ''
 let curKey = ''
 let curSince = 0
+// A helper's progress. Exact when it reports "<done> <total>" to the file its swarm prompt names; otherwise an estimate
+// from how long helpers of its kind usually take (the median of past good runs), easing toward 95% so it never claims done.
+const progFiles = new Map<string, string>()
+const FALLBACK_MS = 120_000
+let typical: { at: number; spawns: Spawn[] } | null = null
+async function homeDir($: EngineInterface): Promise<string> {
+  const h = await Promise.resolve($.env.get('HOME'))
+    .then(v => v || $.env.get('USERPROFILE'))
+    .catch(() => undefined)
+  return h ? String(h).replace(/[\\/]+$/, '') : ''
+}
+const median = (xs: number[]) => {
+  const v = [...xs].sort((a, b) => a - b)
+  return v.length ? (v[Math.floor((v.length - 1) / 2)] as number) : 0
+}
+async function typicalMs($: EngineInterface, kind?: string): Promise<number> {
+  const now = await $.clock.now()
+  if (!typical || now - typical.at > 30_000) typical = { at: now, spawns: (await readLog($)).flatMap(x => x.spawns) }
+  const good = typical.spawns.filter(x => x.outcome === 'ok' && (x.ms ?? 0) > 0)
+  const same = kind ? good.filter(x => x.kind === kind) : []
+  const pool = same.length >= 2 ? same : good
+  return pool.length ? Math.max(5_000, median(pool.map(x => x.ms as number))) : FALLBACK_MS
+}
+async function helperPct($: EngineInterface, id: string, since: number, kind?: string): Promise<{ pct: number; est: boolean }> {
+  const now = await $.clock.now()
+  const file = progFiles.get(id)
+  if (file) {
+    try {
+      const st = await $.fs.stat(file)
+      const m = /^\s*(\d+)\s+(\d+)/.exec(String(await $.fs.read(file)))
+      const done = Number(m?.[1])
+      const total = Number(m?.[2])
+      if (st && now - st.mtimeMs <= 15 * 60_000 && total > 0 && done <= total) return { pct: Math.min(99, Math.round((done / total) * 100)), est: false }
+    } catch {
+      /* no report yet: fall through to the estimate */
+    }
+  }
+  const typ = await typicalMs($, kind).catch(() => FALLBACK_MS)
+  return { pct: Math.min(95, Math.round(95 * (1 - Math.exp((-1.5 * Math.max(0, now - since)) / typ)))), est: true }
+}
 // Generation tools whose calls run long: each is a row while it works. Narrow, named hooks only: a broad
 // hook on Bash or Agent would stop those from moving to the background.
 const GEN_KIND: Record<string, string> = {
@@ -866,15 +918,20 @@ async function runSwarm($: EngineInterface, goal: string, parts: SwarmPart[]): P
       for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
         const p = parts[i] as SwarmPart
         const earlier = p.after.filter(a => got.has(a) && a !== i).map(a => `Result of "${(parts[a] as SwarmPart).text}":\n${(got.get(a) as { answer: string }).answer}`)
-        const prompt = earlier.length ? `${p.prompt}\n\n${earlier.join('\n\n')}` : p.prompt
+        const home = await homeDir($)
+        const progFile = home ? `${home}/.claude/progress/swarm-${await $.clock.now()}-${i}.count` : ''
+        const report = progFile ? `\n\nOptional progress report: as you finish each unit of your work, overwrite ${progFile} with "<done> <total>" (for example "2 5"). It only drives a progress bar.` : ''
+        const prompt = (earlier.length ? `${p.prompt}\n\n${earlier.join('\n\n')}` : p.prompt) + report
         try {
           const started = await $.agent.spawn({ prompt, description: p.text, subagentType: p.kind, ...(p.tier ? { model: ALIAS[p.tier] } : {}) } as any)
           if (started.deny || !started.agentId) {
             got.set(i, { status: 'refused', answer: String(started.deny ?? 'the helper could not start') })
             continue
           }
+          if (progFile) progFiles.set(started.agentId, progFile)
           const ans = await waitLong($, started.agentId)
           answers.delete(started.agentId)
+          progFiles.delete(started.agentId)
           got.set(i, ans ? { status: outcomeOf(ans) === 'ok' ? 'ok' : outcomeOf(ans), answer: ans.answer.trim().slice(0, SWARM_ANSWER_MAX) } : { status: 'timed out', answer: '' })
         } catch (err) {
           got.set(i, { status: 'error', answer: String((err as Error)?.message ?? err).slice(0, 200) })
@@ -1496,12 +1553,27 @@ const registerDoer: Register = (on, options) => {
     // glyph, task text, then tokens / time against the right edge once the step is done.
     const nowItem = l.items.find(i => i.status === 'active') ?? jobItem ?? (live.length ? l.items.find(i => i.status !== 'done') : undefined)
     const now0 = await $.clock.now()
+    // Each running helper's percent: reported when it does, else estimated from how long its kind usually takes.
+    const hp = new Map<string, { pct: number; est: boolean }>()
+    const partOf = new Map(l.items.flatMap(i => (i.parts ?? []).flatMap(p => (p.agentId ? ([[p.agentId, p]] as const) : []))))
+    await Promise.all(
+      [...new Set([...live.map(a => a.id), ...[...partOf.values()].filter(p => p.status === 'active').map(p => p.agentId as string)])].map(async id => {
+        const part = partOf.get(id)
+        hp.set(id, await helperPct($, id, startedAt.get(id) ?? part?.startedAt ?? now0, part?.owner))
+      }),
+    )
     const agentRow = (a: (typeof live)[number], k: string) => {
       const t0 = startedAt.get(a.id)
       const info = [oneLine(a.description ?? 'Helper', 60), shortModel(models[a.id] ?? ''), t0 !== undefined ? mmss(Math.max(0, now0 - t0)) : ''].filter(Boolean).join(' · ')
       return (
         <Box key={k} flexDirection="row" alignItems="center" gap="sm">
-          {graphic ? <Svg key="b" source={agentBar(P)} alt="Helper running" width={AGENT_BAR_W} height={LINE} isInteractive /> : null}
+          {graphic ? (
+            hp.has(a.id) ? (
+              <Svg key="b" source={miniBar(P, (hp.get(a.id) as { pct: number }).pct, (hp.get(a.id) as { est: boolean }).est)} alt={`Helper running ${(hp.get(a.id) as { est: boolean }).est ? 'about ' : ''}${(hp.get(a.id) as { pct: number }).pct}%`} width={MINI_W} height={LINE} isInteractive />
+            ) : (
+              <Svg key="b" source={agentBar(P)} alt="Helper running" width={AGENT_BAR_W} height={LINE} isInteractive />
+            )
+          ) : null}
           <Text key="i" size="footnote" color="text" wrap="truncate-end">
             {graphic ? info : `… ${info}`}
           </Text>
@@ -1550,9 +1622,15 @@ const registerDoer: Register = (on, options) => {
         {graphic ? (
           <Svg
             key="pb"
-            source={partBar(P, p.status === 'done' ? 'done' : p.status === 'active' ? 'active' : 'pending')}
-            alt={p.status === 'done' ? 'Part done' : p.status === 'active' ? 'Part running' : 'Part not started'}
-            width={AGENT_BAR_W}
+            source={partBar(P, p.status === 'done' ? 'done' : p.status === 'active' ? 'active' : 'pending', p.agentId ? hp.get(p.agentId) : undefined)}
+            alt={
+              p.status === 'done'
+                ? 'Part done'
+                : p.status === 'active'
+                  ? `Part running${p.agentId && hp.has(p.agentId) ? ` ${(hp.get(p.agentId) as { est: boolean }).est ? 'about ' : ''}${(hp.get(p.agentId) as { pct: number }).pct}%` : ''}`
+                  : 'Part not started'
+            }
+            width={MINI_W}
             height={LINE}
             isInteractive={p.status === 'active'}
           />
