@@ -224,7 +224,7 @@ const busy = (color: string) =>
 
 // Loaders, after the blinking progress loader reference: a dot that blinks while a step runs, and a rounded
 // bar (10 px tall) whose stripes sweep across its fill. The bar fills to the step's percent; a helper or job
-// has no percent, so its bar is a full sweep of stripes, after the same blinking dot.
+// has no percent, so its bar is a short striped segment sliding along an empty track, after the same blinking dot.
 const BAR_W = 139
 const FULL_MS = 5000 // how long a finished task keeps its full bar
 const TRACK_X = 0
@@ -247,7 +247,10 @@ const track = (p: Palette, x: number, w: number) => `<rect x="${x}" y="${TRACK_Y
 const AGENT_BAR_W = 15 + 84
 const agentBar = (p: Palette) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${AGENT_BAR_W}" height="${LINE}" viewBox="0 0 ${AGENT_BAR_W} ${LINE}">${SCHEME}` +
-  `<circle cx="5" cy="10" r="4" fill="${p.accent}">${blink}</circle>${track(p, TRACK_X + 15, 84)}${stripes(p, 15, 84, 'ab')}</svg>`
+  `<circle cx="5" cy="10" r="4" fill="${p.accent}">${blink}</circle>${track(p, TRACK_X + 15, 84)}` +
+  // No percent is known, so the bar must not read as full: a short striped segment slides back and forth along the empty track.
+  `<clipPath id="abt"><rect x="15" y="${TRACK_Y}" width="84" height="${TRACK_H}" rx="${TRACK_H / 2}"/></clipPath>` +
+  `<g clip-path="url(#abt)"><g>${stripes(p, 15, 30, 'ab')}<animateTransform attributeName="transform" type="translate" values="0 0;54 0;0 0" dur="1.6s" repeatCount="indefinite" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.45 0 0.55 1;0.45 0 0.55 1"/></g></g></svg>`
 // A part's own bar, same width as a helper's: sweeping stripes while it runs, full once it is done, an empty track before.
 const partBar = (p: Palette, s: Status) =>
   s === 'active'
