@@ -1780,7 +1780,7 @@ const registerDoer: Register = (on, options) => {
     // step is cut off or there is none, they follow the last step shown.
     const host = nowItem ?? l.items.find(i => i.status !== 'done') ?? l.items[l.items.length - 1]
     const hostAt = host && stepsShown.includes(host) ? stepsShown.indexOf(host) : stepsShown.length - 1
-    const appUnits: Unit[] = (lvl >= 2 ? openApp : appTasks).slice(0, appCap).map((t, n) => ({ key: 'a' + n, px: 36, el: appRow(t, 'a' + n) }))
+    const appUnits: Unit[] = [...(lvl >= 2 ? openApp : appTasks)].sort((x, y) => Number(y.status === 'completed') - Number(x.status === 'completed')).slice(0, appCap).map((t, n) => ({ key: 'a' + n, px: 36, el: appRow(t, 'a' + n) }))
     stepsShown.forEach((i, n) => {
       const liveHere = (i === nowItem ? live.filter(a => !partAgents.has(a.id)).length * 24 : 0) + partsShown(i).length * 28
       units.push({ key: 'r' + n, px: 36 + (whyOf(i) ? 20 : 0) + liveHere, el: row(i, 'r' + n) })
