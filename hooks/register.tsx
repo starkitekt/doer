@@ -11,6 +11,7 @@ import type { AppTask, AgentModels, Entry, Git, Item, Job, List, Meter, Part, Pr
 
 const list = atom({ plugin: 'live-checklist', key: 'list' } as const, null)
 const appPlan = atom({ plugin: 'live-checklist', key: 'appPlan' } as const, null as AppTask[] | null)
+const appPlanAt = atom({ plugin: 'live-checklist', key: 'appPlanAt' } as const, 0)
 const isOpen = atom({ plugin: 'live-checklist', key: 'isOpen' } as const, true)
 const meter = atom({ plugin: 'live-checklist', key: 'meter' } as const, { tokens: 0, model: '' } as Meter)
 const git = atom({ plugin: 'live-checklist', key: 'git' } as const, null as Git | null)
@@ -1013,6 +1014,14 @@ const titleOf = (text: string) => {
 
 // A prompt begins: it opens the log entry, draws the band if Claude has not got one going, and judges the
 // prompt's tier in the background.
+// What Claude is told when a request arrives over an open list: the app's tasks first, else the band's own steps.
+function staleListNote(app: AppTask[] | null, own: List | null) {
+  const tasks = (app ?? []).filter(t => t.status !== 'completed').map(t => t.text)
+  const open = tasks.length ? tasks : own?.source === 'set' ? own.items.filter(i => i.status !== 'done').map(i => i.text) : []
+  if (!open.length) return ''
+  return `The task list on screen still shows earlier work (${open.slice(0, 5).join('; ')}). Before anything else, rewrite it to match this request, or confirm it still applies by updating it.`
+}
+
 async function begin($: EngineInterface, text: string) {
   retries = 0
   const now = await $.clock.now()
@@ -1110,7 +1119,17 @@ const registerDoer: Register = (on, options) => {
   // Every prompt: logged, and the band drawn from it, so the band never waits on Claude calling set.
   on('prompt.submit', async ($, e, next0) => {
     const next = (e2: any) => officePrompt($, e2, next0)
-    const r = await next(e)
+    // A list still open when a new request arrives is the last request's until Claude rewrites it: say so to Claude.
+    let sent = e
+    try {
+      if (!e.isMeta && !e.command && !e.text.trim().startsWith('/')) {
+        const note = staleListNote(await read($, appPlan), await read($, list))
+        if (note) sent = { ...e, context: [...(e.context ?? []), note] }
+      }
+    } catch {
+      // Bookkeeping only.
+    }
+    const r = await next(sent)
     try {
       refreshGit($)
       if (!r.drop && !e.isMeta && !e.command && r.text.trim() && !r.text.trim().startsWith('/')) await begin($, r.text)
@@ -1404,6 +1423,8 @@ const registerDoer: Register = (on, options) => {
     const r = await next(e)
     try {
       await update($, appPlan, p => applyPlan(p, e as unknown as Record<string, unknown>))
+      const at = await $.clock.now()
+      await update($, appPlanAt, () => at)
     } catch {
       // Bookkeeping only.
     }
@@ -1413,6 +1434,8 @@ const registerDoer: Register = (on, options) => {
     const r = await next(e)
     try {
       await update($, appPlan, p => applyPlan(p, e as unknown as Record<string, unknown>))
+      const at = await $.clock.now()
+      await update($, appPlanAt, () => at)
     } catch {
       // Bookkeeping only.
     }
@@ -1456,6 +1479,9 @@ const registerDoer: Register = (on, options) => {
     const promote = mirrored.length > 0 && (base.source === 'auto' || staleSet)
     const parts = base.items.flatMap(i => i.parts ?? [])
     const nowAt = Math.max(0, mirrored.findIndex(t => t.status === 'in_progress'), mirrored.findIndex(t => t.status !== 'completed'))
+    // The app's list not written since this request began is the earlier request's.
+    const appAt = await read($, appPlanAt)
+    const appOld = !!runNow && appAt < runNow.at && mirrored.some(t => t.status !== 'completed')
     const l: List = promote
       ? { ...base, items: mirrored.map((t, n): Item => ({ text: t.text, status: t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : 'pending', model: base.items[0]?.model, ...(n === nowAt && parts.length ? { parts } : {}) })) }
       : base
@@ -1479,8 +1505,9 @@ const registerDoer: Register = (on, options) => {
     // A task list the model has not touched since this prompt began is carried over from earlier work: say so, and
     // do not run an estimate bar on it, so it never reads as live progress.
     const runEntry = await read($, run)
-    const stale = !!runEntry && l.source === 'set' && l.at < runEntry.at && l.items.some(i => i.status !== 'done')
-    const staleMin = stale ? Math.floor(((await $.clock.now()) - l.at) / 60_000) : 0
+    const staleOwn = !!runEntry && l.source === 'set' && l.at < runEntry.at && l.items.some(i => i.status !== 'done')
+    const stale = promote ? appOld : staleOwn
+    const staleMin = stale ? Math.floor(((await $.clock.now()) - (promote ? appAt : l.at)) / 60_000) : 0
     const staleNote = `Not updated this turn${staleMin >= 1 ? `, last change ${staleMin}m ago` : ''}`
     // Context gauge: grey, amber from 75%, red from 85% (auto-compact is near).
     const usage = await $.session.usage().catch(() => undefined)
@@ -1721,8 +1748,8 @@ const registerDoer: Register = (on, options) => {
       <Box key={k} flexDirection="row" paddingLeft="lg">
         <Box key={k + 'r'} flexDirection="row" alignItems="center" gap="sm">
           <Box key={k + 'm'} width={7} flexShrink={0} />
-          {glyph(t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : 'pending', k + 'g')}
-          <Text key={k + 't'} color="text" wrap="truncate-end">
+          {glyph(t.status === 'completed' ? 'done' : t.status === 'in_progress' && !appOld ? 'active' : 'pending', k + 'g')}
+          <Text key={k + 't'} color="text" dimColor={appOld} wrap="truncate-end">
             {t.text}
           </Text>
         </Box>

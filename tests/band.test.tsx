@@ -803,11 +803,14 @@ test('a finished list gives way to the next prompt, and an open list gets it as 
 
 // ---- Orchestration: auto-drawn band, prompt log, model router --------------------------------
 
-type Orch = { store: Record<string, unknown>; seen: any[]; labels: string | 'throw' }
+type Orch = { prompts?: unknown[]; store: Record<string, unknown>; seen: any[]; labels: string | 'throw' }
 // The engine beneath: a prompt that passes, an in-memory store, the small model's label, and the model each spawn got.
 function orchestra($: $T, on: OnT, o: Partial<Orch> = {}) {
   const w: Orch = { store: {}, seen: [], labels: 'medium', ...o }
-  on('prompt.submit', (_, e) => ({ text: (e as any).text }) as any)
+  on('prompt.submit', (_, e) => {
+    w.prompts?.push(e)
+    return { text: (e as any).text } as any
+  })
   on('store.get', (_, e) => ({ value: w.store[(e as any).key] }) as any)
   on('store.set', (_, e) => {
     w.store[(e as any).key] = (e as any).value
@@ -1515,4 +1518,34 @@ test('progress: a running part with no helper behind it keeps the sliding bar, n
   const { set, draw } = await boot($, on)
   await set({ title: 'P', items: [{ text: 'Run', status: 'active', fix: 'f', parts: [{ text: 'A', owner: 'lead', status: 'active' }] }] })
   expect(partPcts((await draw('desktop', { maxRows: 40 })).svgs)).toEqual([undefined])
+})
+
+test("the app's task list left over from an earlier request is marked old and shows no estimate bar", async ($, on) => {
+  const w = orchestra($, on)
+  const { plan, draw, clock } = await boot($, on, { seen: w.seen })
+  await plan({ intro: 'x', items: [P('Draw the screens', 'in_progress'), P('Check them', 'pending')] })
+  await clock.advance(2 * MIN)
+  await $.prompt.submit({ text: 'Try now' })
+  const d = await draw()
+  expect(d.all).toContain('Draw the screens')
+  expect(d.all).toContain('Not updated this turn, last change 2m ago')
+  expect(d.svgs.some(a => /% done/.test(a))).toBe(false)
+  await plan({ advance: true })
+  expect((await draw()).all.some(t => t.startsWith('Not updated this turn'))).toBe(false)
+})
+
+test('a new request with an open list reminds Claude to rewrite it', async ($, on) => {
+  const seen: any[] = []
+  const w = orchestra($, on, { prompts: seen })
+  const { plan } = await boot($, on, { seen: w.seen })
+  const told = () => ((seen[seen.length - 1].context ?? []) as string[]).join('\n')
+  await $.prompt.submit({ text: 'First thing' })
+  expect(told()).not.toContain('task list')
+  await plan({ items: [P('Draw the screens', 'in_progress')] })
+  await $.prompt.submit({ text: 'Another thing' })
+  expect(told()).toContain('task list')
+  expect(told()).toContain('Draw the screens')
+  await plan({ advance: true })
+  await $.prompt.submit({ text: 'A third thing' })
+  expect(told()).not.toContain('task list')
 })

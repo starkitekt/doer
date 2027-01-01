@@ -89,6 +89,8 @@ declare module 'claude-code' {
       agentModels: AgentModels
       jobs: Job[]
       appPlan: AppTask[] | null
+      /** When the app's task list was last written, ms. */
+      appPlanAt: number
       run: Entry | null
     }
   }
